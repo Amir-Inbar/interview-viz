@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Two Pointers · Pair Sum</title><link rel="stylesheet" href="viz.css">
+<style>
+.arr{display:flex;gap:6px;direction:ltr;justify-content:center;margin:18px 0 6px}
+.c{width:46px;text-align:center}
+.v{height:46px;line-height:46px;border:2px solid var(--line);border-radius:8px;font-weight:600;font-size:17px;transition:all .25s}
+.v.l{border-color:var(--acc);background:var(--soft)}.v.r{border-color:var(--warn);background:var(--card)}
+.v.out{opacity:.3}.v.hit{border-color:var(--ok);background:var(--ok);color:#fff}
+.p{height:20px;font-size:12px;font-weight:700}
+.i{font-size:11px;color:var(--muted)}
+</style></head><body>
+<h1>שני מצביעים: Pair Sum על מערך ממוין</h1>
+<p class="sub">מצביע שמאלי בהתחלה, ימני בסוף. סכום קטן מדי: מזיזים את השמאלי ימינה. גדול מדי: מזיזים את הימני שמאלה. O(n) זמן, O(1) זיכרון.</p>
+<div class="btns">
+  <span>יעד:</span><select id="tg"><option>16</option><option>11</option><option>20</option><option>3</option></select>
+  <button id="step">צעד</button><button id="play">הרצה</button><button id="reset">איפוס</button>
+</div>
+<div class="row">
+  <div class="arr" id="arr"></div>
+  <div class="note" id="note">לחץ "צעד".</div>
+  <div class="stat" id="cnt"></div>
+</div>
+<div class="note">למה זה עובד: כשהסכום קטן מדי, הזוג של <code>L</code> עם כל ערך אחר קטן עוד יותר, אז אפשר לפסול את <code>L</code>. הסדר הממוין הוא מה שמאפשר לפסול איבר שלם בכל צעד.</div>
+<script>
+const $=id=>document.getElementById(id);const A=[1,2,4,5,7,9,11,13];let L,R,done,steps,timer=null,hit=false;
+function init(){L=0;R=A.length-1;done=false;hit=false;steps=0;note.textContent='לחץ "צעד".';draw()}
+function draw(){arr.innerHTML='';A.forEach((x,i)=>{const c=document.createElement('div');c.className='c';
+ let cls='v';if(hit&&(i===L||i===R))cls+=' hit';else if(i===L)cls+=' l';else if(i===R)cls+=' r';if(i<L||i>R)cls+=' out';
+ c.innerHTML=`<div class="p" style="color:var(--acc)">${i===L&&!done?'L':''}</div><div class="${cls}">${x}</div><div class="p" style="color:var(--warn)">${i===R&&!done?'R':''}</div><div class="i">${i}</div>`;arr.appendChild(c)});
+ cnt.textContent=`צעדים: ${steps} · בדיקה נאיבית של כל הזוגות: ${A.length*(A.length-1)/2}`}
+function doStep(){if(done)return;const t=+tg.value;
+ if(L>=R){done=true;note.innerHTML='<span class="bad">המצביעים נפגשו: אין זוג.</span>';stop();draw();return}
+ steps++;const s=A[L]+A[R];
+ if(s===t){hit=true;done=true;note.innerHTML=`<span class="ok">${A[L]} + ${A[R]} = ${t} · נמצא באינדקסים [${L}, ${R}]</span>`;stop()}
+ else if(s<t){note.textContent=`${A[L]} + ${A[R]} = ${s}, קטן מ־${t}: מזיזים את L ימינה`;L++}
+ else{note.textContent=`${A[L]} + ${A[R]} = ${s}, גדול מ־${t}: מזיזים את R שמאלה`;R--}
+ draw()}
+function stop(){clearInterval(timer);timer=null;$('play').classList.remove('on')}
+$('step').onclick=doStep;$('reset').onclick=()=>{stop();init()};tg.onchange=()=>{stop();init()};
+$('play').onclick=()=>{if(timer){stop();return}if(done)init();$('play').classList.add('on');timer=setInterval(doStep,900)};
+init();
+</script></body></html>

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Temporal · Durable Execution ו־Replay</title><link rel="stylesheet" href="viz.css">
+<style>
+.steps{display:flex;gap:8px;flex-wrap:wrap}
+.sp{flex:1;min-width:130px;border:2px solid var(--line);border-radius:10px;padding:8px;text-align:center;font-size:13px;transition:all .3s}
+.sp.run{border-color:var(--warn)}.sp.done{border-color:var(--ok);background:var(--soft)}.sp.replay{border-color:var(--acc);border-style:dashed}
+.sp small{display:block;color:var(--muted);font-size:11px;min-height:16px}
+.hist{direction:ltr;text-align:left;font:12px/1.6 ui-monospace,Menlo,Consolas,monospace;max-height:170px;overflow:auto}
+.hist div.new{color:var(--acc);font-weight:700}
+</style></head><body>
+<h1>Temporal: הרצה עמידה (Durable Execution)</h1>
+<p class="sub">Workflow של הזמנה בשלושה צעדים (activities). כל תוצאה נרשמת ב־Event History. אם ה־worker קורס, worker אחר "מריץ מחדש" את קוד ה־workflow, אבל לוקח תוצאות של צעדים שכבר הסתיימו מההיסטוריה, בלי לבצע אותם שוב.</p>
+<div class="btns">
+  <button id="tm" class="on">עם Temporal</button><button id="plain">סקריפט רגיל</button>
+  <span style="flex:1"></span><button id="start">▶ התחלה</button><button id="crash">💥 לקרוס עכשיו</button><button id="reset">איפוס</button>
+</div>
+<div class="row"><div class="steps" id="steps"></div><div class="stat" id="worker" style="margin-top:8px"></div></div>
+<div class="grid">
+  <div class="row"><h2>Event History</h2><div class="hist" id="hist"></div></div>
+  <div class="row"><h2>תוצאות בעולם האמיתי</h2><div id="world" class="stat"></div></div>
+</div>
+<div class="note" id="note">לחץ "התחלה", ותוך כדי צעד 2 או 3 לחץ "לקרוס עכשיו".</div>
+<script>
+const $=id=>document.getElementById(id);
+const ST=[{n:'שריון מלאי',k:'reserve'},{n:'חיוב כרטיס',k:'charge'},{n:'שליחת מייל',k:'email'}];
+let tmMode=true,state,cur,prog,hist,world,timer,worker,replaying,tos=[];const later=(f,ms)=>tos.push(setTimeout(f,ms));
+function init(){clearInterval(timer);tos.forEach(clearTimeout);tos=[];timer=null;state=ST.map(()=>'');cur=-1;prog=0;hist=[];world={reserve:0,charge:0,email:0};worker=1;replaying=false;draw();$('note').textContent='לחץ "התחלה", ותוך כדי צעד 2 או 3 לחץ "לקרוס עכשיו".'}
+function H(e,isNew){hist.push({e,isNew:isNew!==false})}
+function draw(){$('steps').innerHTML=ST.map((s,i)=>`<div class="sp ${state[i]}"><b>צעד ${i+1}: ${s.n}</b><small>${state[i]==='run'?'רץ... '+Math.round(prog*100)+'%':state[i]==='done'?'✓ הסתיים':state[i]==='replay'?'↺ נלקח מההיסטוריה':''}</small></div>`).join('');
+ $('worker').textContent=timer?`רץ על worker-${worker}`:(cur>=ST.length?'ה־workflow הסתיים':'עצור');
+ $('hist').innerHTML=tmMode?(hist.map(h=>`<div class="${h.isNew?'':'new'}">${h.e}</div>`).join('')||'(ריק)'):'<span style="font-family:system-ui">סקריפט רגיל: אין היסטוריה. המצב נמצא רק בזיכרון של התהליך.</span>';
+ const w=world,c=v=>v>1?`<b class="bad">${v} ❌</b>`:v?`<b class="ok">${v}</b>`:'0';
+ $('world').innerHTML=`פריטים ששוריינו: ${c(w.reserve)}<br>חיובים בכרטיס: ${c(w.charge)}<br>מיילים שנשלחו: ${c(w.email)}`;
+ $('crash').disabled=!timer}
+function tick(){if(cur<0||state[cur]!=='run'){cur++;if(cur>=ST.length){clearInterval(timer);timer=null;if(tmMode)H('WorkflowExecutionCompleted');$('note').innerHTML=replaying?'<span class="ok">הסתיים.</span> הקריסה לא גרמה לכפילות: הצעדים שהסתיימו לא בוצעו שוב, והקוד המשיך בדיוק מאיפה שעצר.':'הסתיים.';draw();return}
+  state[cur]='run';prog=0;if(tmMode)H(`ActivityTaskScheduled  ${ST[cur].k}`)}
+ prog+=0.2;if(prog>=1){state[cur]='done';world[ST[cur].k]++;if(tmMode)H(`ActivityTaskCompleted  ${ST[cur].k} → ok`)}draw()}
+function run(){if(timer)return;if(cur<0&&tmMode)H('WorkflowExecutionStarted  order-42');timer=setInterval(tick,450);draw()}
+$('start').onclick=()=>{if(cur>=ST.length)init();run()};
+$('crash').onclick=()=>{clearInterval(timer);timer=null;const was=cur;
+ if(!tmMode){$('note').innerHTML='<span class="bad">התהליך קרס והמצב אבד.</span> מריצים מחדש מההתחלה... (חלק מהצעדים יבוצעו פעמיים)';draw();
+  later(()=>{state=ST.map(()=>'');cur=-1;prog=0;replaying=true;$('note').innerHTML='הרצה מחדש מההתחלה. שים לב לטבלת התוצאות.';run()},1300);return}
+ if(state[was]==='run'){state[was]='';prog=0;cur=was-1}
+ $('note').innerHTML=`<span class="bad">worker-${worker} קרס.</span> Temporal מזהה שה־worker לא מגיב ומעביר את ה־workflow ל־worker אחר.`;draw();
+ later(()=>{worker++;replaying=true;H(`-- worker-${worker} replays history --`,false);
+  state=state.map(s=>s==='done'?'replay':s);$('note').innerHTML=`worker-${worker} מריץ את קוד ה־workflow מההתחלה, אבל כל צעד שיש לו <code>ActivityTaskCompleted</code> בהיסטוריה מקבל את התוצאה משם, בלי לבצע אותו שוב. צעד שהיה באמצע ריצה בזמן הקריסה <b>יבוצע שוב</b> (activities הן at-least-once), ולכן activity כמו חיוב צריכה להיות idempotent ולהעביר מפתח לספק התשלום. לכן קוד workflow חייב להיות <b>דטרמיניסטי</b>: בלי <code>random</code>, ‏<code>now()</code> או קריאות רשת ישירות בתוכו.`;draw();
+  later(run,1500)},1300)};
+$('tm').onclick=()=>{tmMode=true;$('tm').classList.add('on');$('plain').classList.remove('on');init()};
+$('plain').onclick=()=>{tmMode=false;$('plain').classList.add('on');$('tm').classList.remove('on');init()};
+$('reset').onclick=init;init();
+</script></body></html>

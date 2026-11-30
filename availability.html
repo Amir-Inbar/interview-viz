@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Availability · Nines בטור ובמקביל</title><link rel="stylesheet" href="viz.css">
+<style>
+.tier{display:grid;grid-template-columns:90px 1fr 1fr 110px;gap:8px;align-items:center;margin:6px 0;font-size:13px}
+.boxes{display:flex;gap:4px;direction:ltr}.boxes i{width:22px;height:22px;border-radius:4px;background:var(--acc);display:inline-block}
+.flow{font-size:12px;color:var(--muted);margin:4px 0 8px}
+</style></head><body>
+<h1>זמינות (Availability): רכיבים בטור ובמקביל</h1>
+<p class="sub">בקשה עוברת דרך כל השכבות, ולכן השכבות מחוברות <b>בטור</b>: מכפילים זמינויות. בתוך שכבה, כמה עותקים הם <b>במקביל</b>: השכבה נופלת רק אם כולם נופלים.</p>
+<div class="row">
+  <div class="flow">לקוח ← Load Balancer ← אפליקציה ← מסד נתונים</div>
+  <div class="tier stat"><span>שכבה</span><span>זמינות של עותק</span><span>מספר עותקים</span><span>זמינות השכבה</span></div>
+  <div id="tiers"></div>
+</div>
+<div class="grid">
+  <div class="row"><h2>זמינות המערכת</h2><div class="big ltr" id="tot" style="text-align:right"></div><div class="stat" id="nines"></div></div>
+  <div class="row"><h2>השבתה מותרת</h2><div class="stat" id="down"></div></div>
+</div>
+<div class="btns"><button id="p1">כל שכבה עם עותק אחד</button><button id="p2">אפליקציה ×3</button><button id="p3">הכול כפול</button></div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+const OPTS=[0.99,0.995,0.999,0.9999];
+const T=[{name:'Load Balancer',a:0.9999,n:1},{name:'אפליקציה',a:0.99,n:1},{name:'מסד נתונים',a:0.999,n:1}];
+const pct=x=>{const d=Math.min(8,Math.max(1,Math.ceil(-Math.log10(Math.max(1-x,1e-10)))));return (x*100).toFixed(Math.max(0,d-1)).replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'')+'%'};
+function dur(min){if(min>=1440)return (min/1440).toFixed(1)+' ימים';if(min>=60)return (min/60).toFixed(1)+' שעות';if(min>=1)return min.toFixed(1)+' דקות';return (min*60).toFixed(0)+' שניות'}
+function build(){$('tiers').innerHTML='';T.forEach((t,i)=>{
+ $('tiers').insertAdjacentHTML('beforeend',`<div class="tier"><b>${t.name}</b>
+ <select data-i="${i}" class="a">${OPTS.map(o=>`<option value="${o}" ${o===t.a?'selected':''}>${pct(o)}</option>`).join('')}</select>
+ <span><button data-i="${i}" class="m">−</button> <span class="boxes" style="display:inline-flex">${'<i></i>'.repeat(t.n)}</span> <button data-i="${i}" class="p">+</button></span>
+ <span class="ltr" id="ta${i}"></span></div>`)});
+ document.querySelectorAll('select.a').forEach(s=>s.onchange=()=>{T[s.dataset.i].a=+s.value;calc()});
+ document.querySelectorAll('button.m').forEach(b=>b.onclick=()=>{const t=T[b.dataset.i];if(t.n>1){t.n--;build()}});
+ document.querySelectorAll('button.p').forEach(b=>b.onclick=()=>{const t=T[b.dataset.i];if(t.n<4){t.n++;build()}});
+ calc()}
+function calc(){let tot=1;T.forEach((t,i)=>{const ta=1-Math.pow(1-t.a,t.n);tot*=ta;$('ta'+i).textContent=pct(ta)});
+ $('tot').textContent=pct(tot);const nines=-Math.log10(1-tot);$('nines').textContent=`בערך ${nines.toFixed(1)} "תשיעיות"`;
+ const y=(1-tot)*525600;$('down').innerHTML=`בשנה: <b>${dur(y)}</b><br>בחודש: <b>${dur(y/12)}</b><br>בשבוע: <b>${dur(y/52)}</b>`;
+ const weakest=T.map((t,i)=>[1-Math.pow(1-t.a,t.n),i]).sort((a,b)=>a[0]-b[0])[0];
+ $('note').innerHTML=`השכבה החלשה: <b>${T[weakest[1]].name}</b>. המערכת אף פעם לא זמינה יותר מהשכבה הכי חלשה שלה. תוסיף לה עותק וראה מה קורה.`}
+$('p1').onclick=()=>{T.forEach(t=>t.n=1);build()};
+$('p2').onclick=()=>{T[1].n=3;build()};
+$('p3').onclick=()=>{T.forEach(t=>t.n=2);build()};
+build();
+</script></body></html>

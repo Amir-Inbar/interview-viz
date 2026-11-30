@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Python · שמות, אובייקטים ו־dict</title><link rel="stylesheet" href="viz.css">
+<style>
+pre.code{direction:ltr;text-align:left;margin:0;font:13px/1.7 ui-monospace,Menlo,Consolas,monospace}
+pre.code span{display:block;padding:0 6px;border-radius:4px}pre.code span.cur{background:var(--soft);font-weight:700}pre.code span.done{color:var(--muted)}
+.slotsH{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;direction:ltr}
+.slotsH.s16{grid-template-columns:repeat(8,1fr)}
+.sl{border:1px solid var(--line);border-radius:6px;min-height:52px;font-size:12px;text-align:center;padding:3px;transition:all .3s}
+.sl .ix{color:var(--muted);font-size:10.5px}.sl.full{background:var(--soft);border-color:var(--acc)}
+.sl.probe{border-color:var(--warn);border-width:2px}.sl.new{border-color:var(--ok);border-width:2px}
+</style></head><body>
+<h1>Python: שמות מצביעים על אובייקטים</h1>
+<p class="sub">משתנה בפייתון הוא שם (תווית) שמצביע על אובייקט. השמה לא מעתיקה, היא רק מצמידה עוד תווית לאותו אובייקט.</p>
+<div class="grid">
+  <div class="row"><pre class="code" id="code"></pre>
+    <div class="btns" style="margin:8px 0 0"><button id="next">צעד ▶</button><button id="back">◀ אחורה</button><button id="r1">איפוס</button></div></div>
+  <div class="row"><svg id="svg" viewBox="0 0 360 260"></svg></div>
+</div>
+<div class="note" id="n1">לחץ "צעד".</div>
+
+<h1 style="margin-top:22px">איך dict מוצא מפתח ב־O(1)</h1>
+<p class="sub">‏<code>hash(key) % size</code> נותן מיקום בטבלה. אם המקום תפוס (התנגשות), פייתון ממשיכה לחפש מקום פנוי (open addressing). כשהטבלה מלאה ב־2/3, היא מוגדלת וכל המפתחות מחושבים מחדש.</p>
+<div class="row">
+  <div class="btns"><button id="ins">הכנסת מפתח</button><button id="look">חיפוש "plum"</button><button id="r2">איפוס</button><span class="stat" id="lf"></span></div>
+  <div class="slotsH" id="tab"></div>
+</div>
+<div class="note" id="n2">לחץ "הכנסת מפתח".</div>
+<script>
+const $=id=>document.getElementById(id);
+const S=[
+ {c:'a = [1, 2]',names:{a:0},objs:[[1,2]],n:'נוצר אובייקט רשימה, והשם a מצביע עליו.'},
+ {c:'b = a',names:{a:0,b:0},objs:[[1,2]],n:'אין העתקה. b הוא עוד שם לאותו אובייקט. a is b → True'},
+ {c:'b.append(3)',names:{a:0,b:0},objs:[[1,2,3]],n:'שינוי דרך b. גם a "השתנה", כי זה אותו אובייקט. זו הסיבה לבאגים של mutable default argument.'},
+ {c:'c = a.copy()',names:{a:0,b:0,c:1},objs:[[1,2,3],[1,2,3]],n:'copy יוצר אובייקט חדש (העתקה רדודה). a == c → True, אבל a is c → False'},
+ {c:'c.append(4)',names:{a:0,b:0,c:1},objs:[[1,2,3],[1,2,3,4]],n:'שינוי ב־c לא נוגע ב־a וב־b.'},
+ {c:'a = a + [9]',names:{a:2,b:0,c:1},objs:[[1,2,3],[1,2,3,4],[1,2,3,9]],n:'האופרטור + יוצר רשימה חדשה, ו־a עובר להצביע עליה. b עדיין על הישנה. (לעומת זאת a += [9] משנה את הרשימה במקום.)'},
+ {c:'x = 5; y = x; y += 1',names:{a:2,b:0,c:1,x:3,y:4},objs:[[1,2,3],[1,2,3,4],[1,2,3,9],5,6],n:'int הוא immutable. ‏y += 1 לא משנה את 5, הוא יוצר אובייקט חדש (6) ומעביר אליו את y. ‏x נשאר 5.'}];
+let k=-1;
+function drawRefs(){$('code').innerHTML=S.map((s,i)=>`<span class="${i===k?'cur':i<k?'done':''}">${s.c}</span>`).join('');
+ const svg=$('svg');if(k<0){svg.innerHTML='<text x="180" y="130" text-anchor="middle" opacity=".5">שמות ← אובייקטים</text>';$('n1').textContent='לחץ "צעד".';return}
+ const s=S[k],names=Object.keys(s.names);let h='<text x="40" y="18" font-size="12" opacity=".6">שמות</text><text x="230" y="18" font-size="12" opacity=".6">אובייקטים בזיכרון</text>';
+ const oy=i=>40+i*44,ny=i=>40+i*44;
+ s.objs.forEach((o,i)=>{const txt=Array.isArray(o)?'['+o.join(', ')+']':String(o),used=Object.values(s.names).includes(i);
+  h+=`<rect x="190" y="${oy(i)-15}" width="160" height="30" rx="6" fill="none" stroke="var(--${used?'acc':'line'})" stroke-width="2" ${used?'':'stroke-dasharray="4 3"'}/><text x="270" y="${oy(i)+5}" text-anchor="middle" font-size="13" font-family="monospace">${txt}</text>`;
+  if(!used)h+=`<text x="270" y="${oy(i)+28}" text-anchor="middle" font-size="10" opacity=".6">אין הפניות ← ה־GC ינקה</text>`});
+ names.forEach((nm,i)=>{const y=ny(i),t=oy(s.names[nm]);h+=`<rect x="20" y="${y-14}" width="44" height="28" rx="14" fill="var(--soft)" stroke="var(--acc)"/><text x="42" y="${y+5}" text-anchor="middle" font-weight="700" font-family="monospace">${nm}</text><path d="M64 ${y} C 120 ${y}, 130 ${t}, 186 ${t}" fill="none" stroke="var(--acc)" stroke-width="1.6" marker-end="url(#ar)"/>`});
+ svg.innerHTML='<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--acc)"/></marker></defs>'+h;
+ $('n1').textContent=s.n}
+$('next').onclick=()=>{if(k<S.length-1){k++;drawRefs()}};$('back').onclick=()=>{if(k>-1){k--;drawRefs()}};$('r1').onclick=()=>{k=-1;drawRefs()};drawRefs();
+
+const KEYS=['apple','kiwi','plum','fig','pear','lime','date','mango'];let size,table,ki;
+const hsh=s=>{let h=7;for(const ch of s)h=(h*31+ch.charCodeAt(0))%100003;return h};
+function initH(){size=8;table=Array(8).fill(null);ki=0;drawH([],-1);$('n2').textContent='לחץ "הכנסת מפתח".'}
+function drawH(probes,landed){$('tab').innerHTML=table.map((v,i)=>`<div class="sl ${v?'full':''} ${probes.includes(i)?'probe':''} ${i===landed?'new':''}"><div class="ix">${i}</div>${v?'<b>'+v+'</b>':''}</div>`).join('');
+ const used=table.filter(Boolean).length;$('lf').textContent=`גודל ${size} · תפוסים ${used} · עומס ${(used/size*100).toFixed(0)}%`}
+function place(key){let i=hsh(key)%size;const pr=[];while(table[i]){pr.push(i);i=(i+1)%size}table[i]=key;return{pr,i}}
+$('ins').onclick=()=>{if(ki>=KEYS.length){$('n2').textContent='נגמרו המפתחות להדמיה. לחץ איפוס.';return}
+ const key=KEYS[ki++],h=hsh(key),{pr,i}=place(key);
+ let msg=`hash("${key}") = ${h} → ‏${h} % ${size} = ${h%size}. `+(pr.length?`התנגשות במקום ${pr.join(', ')}, ממשיכים עד מקום פנוי: ${i}.`:`המקום פנוי, נכנס ל־${i}.`);
+ const used=table.filter(Boolean).length;
+ if(used*3>=size*2){const old=table.filter(Boolean);size*=2;table=Array(size).fill(null);old.forEach(place);msg+=` ‏<b>2/3 מלא ← הגדלה ל־${size}.</b> כל המפתחות חושבו מחדש למיקום חדש. זו הסיבה שהכנסה היא O(1) <i>בממוצע</i> (amortized).`;$('n2').innerHTML=msg;drawH([],table.indexOf(key));return}
+ $('n2').innerHTML=msg;drawH(pr,i)};
+$('look').onclick=()=>{const h=hsh('plum');let i=h%size;const pr=[];while(table[i]&&table[i]!=='plum'){pr.push(i);i=(i+1)%size}
+ $('n2').innerHTML=table[i]==='plum'?`חיפוש: hash("plum") % ${size} = ${h%size}`+(pr.length?`, דילוג על ${pr.join(', ')}`:'')+`, נמצא במקום ${i}. בלי לסרוק את כל הטבלה. לכן מפתח חייב להיות hashable (ו־immutable): אם ה־hash שלו ישתנה, לא נמצא אותו.`:`"plum" לא בטבלה: הגענו למקום ריק (${i}) ועצרנו.`;drawH(pr,table[i]==='plum'?i:-1)};
+$('r2').onclick=initH;initH();
+</script></body></html>

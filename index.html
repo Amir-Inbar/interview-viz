@@ -1,11 +1,22 @@
 <!DOCTYPE html>
 <html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Interview Viz</title>
-<style>body{font:16px/1.6 system-ui,Arial,sans-serif;max-width:720px;margin:40px auto;padding:0 16px}a{color:#0969da}</style></head>
+<title>Interview Viz</title><link rel="stylesheet" href="viz.css">
+<style>body{max-width:760px;margin:30px auto}li{margin:6px 0}a{color:var(--acc)}</style></head>
 <body>
 <h1>הדמיות אינטראקטיביות · System Design</h1>
-<p>אוסף הדמיות קטנות שבניתי כחלק מהכנה לראיונות Senior Backend.</p>
+<p class="sub">אוסף הדמיות קטנות שבניתי כחלק מהכנה לראיונות Senior Backend.</p>
 <ul>
+<li><a href="scalability.html">הרחבה אנכית מול אופקית</a></li>
+<li><a href="availability.html">זמינות: רכיבים בטור ובמקביל</a></li>
+<li><a href="spof.html">נקודת כשל יחידה (SPOF)</a></li>
+<li><a href="littles-law.html">חוק ליטל: latency, ‏throughput ו־thread pool</a></li>
+<li><a href="circuit-breaker.html">מפסק זרם (Circuit Breaker)</a></li>
+<li><a href="cap.html">CAP: ‏CP מול AP בזמן partition</a></li>
 <li><a href="rate-limiter.html">מגביל קצב: Fixed Window מול Token Bucket</a></li>
+<li><a href="idempotency.html">Idempotency: ‏retry בלי חיוב כפול</a></li>
+<li><a href="grpc-lb.html">gRPC ו־Load Balancer: ‏L4 מול L7</a></li>
+<li><a href="temporal.html">Temporal: הרצה עמידה ו־replay</a></li>
+<li><a href="python-data-model.html">Python: שמות, אובייקטים ו־dict</a></li>
+<li><a href="two-pointers.html">Two Pointers: ‏Pair Sum</a></li>
 </ul>
 </body></html>

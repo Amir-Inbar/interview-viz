@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scalability · Vertical מול Horizontal</title><link rel="stylesheet" href="viz.css">
+<style>.srv{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px}.srv .bar{flex:1;height:18px}.srv b{width:70px}</style>
+</head><body>
+<h1>הרחבה: אנכית (Vertical) מול אופקית (Horizontal)</h1>
+<p class="sub">כל שרת בסיסי מחזיק 1,000 בקשות לשנייה. מעל 100% עומס, ה־latency מזנק והבקשות מתחילות להיכשל.</p>
+<div class="row">
+  <label class="sl">תנועה נכנסת: <b id="rpsv"></b> בקשות לשנייה<input type="range" id="rps" min="200" max="8000" step="100" value="1500"></label>
+  <div class="btns">
+    <button id="up">⬆️ שרת חזק יותר (אנכי)</button>
+    <button id="add">➕ עוד שרת (אופקי)</button>
+    <button id="rm">➖ להוריד שרת</button>
+    <button id="kill">💥 שרת נופל</button>
+    <button id="reset">איפוס</button>
+  </div>
+</div>
+<div class="grid">
+  <div class="row"><h2>שרתים מאחורי Load Balancer</h2><div id="srvs"></div></div>
+  <div class="row"><h2>מצב המערכת</h2>
+    <div class="big" id="status"></div>
+    <div class="stat" id="cap"></div><div class="stat" id="lat"></div><div class="stat" id="cost"></div>
+  </div>
+</div>
+<div class="note" id="note">נסה להעלות את התנועה ל־6,000, ואז לפתור פעם אנכית ופעם אופקית.</div>
+<script>
+const $=id=>document.getElementById(id);
+const SIZES=[1,2,4,8];let size,n,dead;
+function init(){size=0;n=1;dead=0;render()}
+function render(){const rps=+$('rps').value;$('rpsv').textContent=rps.toLocaleString();
+ const per=1000*SIZES[size],alive=n-dead,cap=alive*per,load=alive?rps/alive:Infinity;
+ $('srvs').innerHTML='';for(let i=0;i<n;i++){const d=i>=alive,pct=d?0:Math.round(load/per*100);
+  $('srvs').insertAdjacentHTML('beforeend',`<div class="srv"><b>${d?'💀 נפל':'שרת '+(i+1)+(SIZES[size]>1?' ×'+SIZES[size]:'')}</b><div class="bar"><i style="width:${Math.min(100,pct)}%;background:${pct>100?'var(--bad)':pct>75?'var(--warn)':'var(--ok)'}"></i></div><span class="ltr">${d?'—':pct+'%'}</span></div>`)}
+ const u=alive?rps/cap:Infinity;
+ $('status').innerHTML=!alive?'<span class="bad">המערכת למטה</span>':u>1?`<span class="bad">עומס יתר: ${Math.round((1-1/u)*100)}% מהבקשות נכשלות</span>`:u>.75?'<span class="warn">עובד, אבל קרוב לגבול</span>':'<span class="ok">תקין</span>';
+ $('cap').textContent=`קיבולת: ${cap.toLocaleString()} בקשות לשנייה (${alive} שרתים פעילים)`;
+ const ms=!alive||u>=1?'מזנק / timeout':Math.round(20/(1-Math.min(u,.95)))+'ms';
+ $('lat').textContent='Latency משוער: '+ms;
+ $('cost').textContent=`עלות יחסית: ${n*SIZES[size]*(size>=2?1.5:1)} יחידות`+(size>=2?' (שרתים גדולים יקרים יותר ליחידת כוח)':'');
+ $('up').disabled=size>=SIZES.length-1;$('rm').disabled=n<=1;$('kill').disabled=dead>=n}
+$('rps').oninput=render;
+$('up').onclick=()=>{size++;$('note').textContent=size>=3?'הגעת לתקרה: אין שרת חזק יותר למכור. וזה עדיין שרת אחד: אם הוא נופל, הכול נופל.':'אנכי: פשוט, בלי לשנות קוד. אבל יש תקרה, המחיר עולה מהר, וצריך downtime לשדרוג.';render()};
+$('add').onclick=()=>{n++;$('note').textContent='אופקי: כמעט בלי תקרה, ושרת שנופל לא מפיל הכול. התנאי: האפליקציה stateless (sessions ב־Redis, לא בזיכרון) ו־Load Balancer מקדימה.';render()};
+$('rm').onclick=()=>{n--;dead=Math.min(dead,n);render()};
+$('kill').onclick=()=>{dead++;$('note').textContent=n-dead>0?'שרת נפל. השאר סופגים את העומס שלו. בגלל זה מתכננים N+1: שיהיה מקום פנוי לשרת אחד שנופל.':'עם שרת אחד בלבד, נפילה = השבתה מלאה. זה SPOF.';render()};
+$('reset').onclick=()=>{$('rps').value=1500;init();$('note').textContent='נסה להעלות את התנועה ל־6,000, ואז לפתור פעם אנכית ופעם אופקית.'};
+init();
+</script></body></html>

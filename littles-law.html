@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Little's Law · Latency, Throughput, Pool</title><link rel="stylesheet" href="viz.css">
+<style>
+.slots{display:flex;flex-wrap:wrap;gap:3px;direction:ltr;margin:6px 0}.slots i{width:11px;height:11px;border-radius:2px;background:var(--line)}
+.slots i.b{background:var(--acc)}.slots i.x{background:var(--bad)}
+.formula{font-size:17px;direction:ltr;text-align:center;margin:6px 0}
+</style></head><body>
+<h1>חוק ליטל (Little's Law)</h1>
+<p class="sub">כמה בקשות נמצאות בתוך המערכת בכל רגע = קצב ההגעה × כמה זמן כל אחת נשארת. ‏<code>L = λ × W</code></p>
+<div class="row">
+  <label class="sl">קצב בקשות (λ): <b id="lv"></b> לשנייה<input type="range" id="lam" min="100" max="3000" step="50" value="1000"></label>
+  <label class="sl">זמן טיפול בבקשה (W): <b id="wv"></b> ms<input type="range" id="w" min="10" max="500" step="5" value="50"></label>
+  <label class="sl">גודל ה־thread pool: <b id="pv"></b><input type="range" id="pool" min="10" max="200" step="5" value="40"></label>
+</div>
+<div class="row"><div class="formula" id="f"></div>
+  <div class="stat">כל ריבוע הוא thread. כחול = עסוק, אדום = בקשות שצריכות thread ואין להן.</div>
+  <div class="slots" id="slots"></div></div>
+<div class="grid">
+  <div class="row"><h2>מה קורה</h2><div class="big" id="st"></div><div class="stat" id="tp"></div></div>
+  <div class="row"><h2>תור ממתינים</h2><div class="big ltr" id="q" style="text-align:right">0</div><div class="bar"><i id="qb" style="width:0"></i></div><div class="stat" id="qs"></div></div>
+</div>
+<div class="note">התרחיש מהבוחן: ‏1,000 לשנייה × ‏50ms = ‏50 threads. עם pool של 40, הקיבולת היא 40 / 0.05 = ‏800 לשנייה. העודף של 200 לשנייה נערם בתור, ה־latency עולה, ו־W הגבוה מגדיל את הצורך עוד יותר. ככה מגיעים ל־timeout.</div>
+<script>
+const $=id=>document.getElementById(id);let queue=0;
+function vals(){return{lam:+$('lam').value,w:+$('w').value/1000,p:+$('pool').value}}
+function draw(){const{lam,w,p}=vals();$('lv').textContent=lam;$('wv').textContent=Math.round(w*1000);$('pv').textContent=p;
+ const L=lam*w,cap=p/w;$('f').innerHTML=`L = ${lam} × ${w.toFixed(3)} = <b>${L.toFixed(0)}</b> threads נדרשים · יש ${p}`;
+ const busy=Math.min(p,Math.round(L)),over=Math.max(0,Math.round(L)-p);
+ $('slots').innerHTML='<i class="b"></i>'.repeat(busy)+'<i></i>'.repeat(p-busy)+'<i class="x"></i>'.repeat(Math.min(over,200));
+ if(L<=p*0.8){$('st').innerHTML='<span class="ok">יציב</span>';}else if(L<=p){$('st').innerHTML='<span class="warn">קרוב לגבול (מעל 80%)</span>'}else{$('st').innerHTML='<span class="bad">עומס יתר: התור גדל</span>'}
+ $('tp').textContent=`קיבולת מקסימלית: ${Math.round(cap)} לשנייה · תפוקה בפועל: ${Math.round(Math.min(lam,cap))} לשנייה`}
+setInterval(()=>{const{lam,w,p}=vals(),cap=p/w;queue=Math.max(0,queue+(lam-cap)*0.25);
+ $('q').textContent=Math.round(queue).toLocaleString();$('qb').style.width=Math.min(100,queue/5000*100)+'%';$('qb').style.background=queue>0?'var(--bad)':'var(--acc)';
+ $('qs').textContent=queue>0?`זמן המתנה נוסף משוער: ${Math.round(queue/cap*1000).toLocaleString()}ms`:'אין המתנה'},250);
+['lam','w','pool'].forEach(i=>$(i).oninput=()=>{draw()});draw();
+</script></body></html>

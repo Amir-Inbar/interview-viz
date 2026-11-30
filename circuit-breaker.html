@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Circuit Breaker · Closed / Open / Half-open</title><link rel="stylesheet" href="viz.css">
+<style>
+.states{display:flex;gap:10px;justify-content:center;direction:ltr;margin:6px 0 10px;flex-wrap:wrap}
+.st{border:2px solid var(--line);border-radius:10px;padding:8px 14px;text-align:center;min-width:130px;transition:all .25s;opacity:.55}
+.st.on{opacity:1;transform:scale(1.05)}
+.st.closed.on{border-color:var(--ok)}.st.open.on{border-color:var(--bad)}.st.half.on{border-color:var(--warn)}
+.st small{display:block;font-size:11.5px;color:var(--muted)}
+.track{position:relative;height:30px;border-top:1px dashed var(--line);direction:ltr}
+.dot{position:absolute;top:9px;width:10px;height:10px;border-radius:50%;transform:translateX(-50%)}
+.d-ok{background:var(--ok)}.d-fail{background:var(--bad)}.d-fast{background:var(--muted)}.d-trial{background:var(--warn)}
+.legend{font-size:12px;color:var(--muted);display:flex;gap:12px;flex-wrap:wrap}.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-left:4px}
+</style></head><body>
+<h1>מפסק זרם (Circuit Breaker)</h1>
+<p class="sub">שירות A קורא לשירות B. כש־B נכשל, כל קריאה מחכה ל־timeout של 2 שניות ותופסת thread. המפסק מזהה את זה ומפסיק לקרוא ל־B לזמן מה.</p>
+<div class="btns">
+  <button id="health">שירות B: תקין ✅</button>
+  <button id="cbt" class="on">מפסק: מופעל</button>
+  <button id="reset">איפוס</button>
+</div>
+<div class="states">
+  <div class="st closed" id="sClosed"><b>Closed</b><small>קריאות עוברות, סופרים כישלונות</small></div>
+  <div class="st open" id="sOpen"><b>Open</b><small>נכשל מיד, בלי לקרוא ל־B</small></div>
+  <div class="st half" id="sHalf"><b>Half-open</b><small>קריאת ניסיון אחת</small></div>
+</div>
+<div class="row">
+  <div class="stat" id="info"></div>
+  <div class="track" id="track"></div>
+  <div class="legend"><span><i class="d-ok"></i>הצליחה</span><span><i class="d-fail"></i>נכשלה אחרי timeout של 2ש</span><span><i class="d-fast"></i>נכשלה מיד (fast-fail)</span><span><i class="d-trial"></i>קריאת ניסיון</span></div>
+</div>
+<div class="grid">
+  <div class="row"><h2>זמן שבוזבז על timeouts</h2><div class="big" id="waste">0ש</div><div class="stat">זה הזמן שה־threads של A היו תקועים</div></div>
+  <div class="row"><h2>יומן</h2><div class="log" id="log"></div></div>
+</div>
+<div class="note">ספים בהדמיה: 5 כישלונות מתוך 10 הקריאות האחרונות פותחים את המפסק. אחרי 5 שניות במצב Open עוברים ל־Half-open. ניסיון שמצליח סוגר את המפסק, ניסיון שנכשל פותח אותו מחדש.</div>
+<script>
+const $=id=>document.getElementById(id);
+let t0,state,win,openedAt,events,waste,healthy=true,enabled=true;
+const now=()=>(performance.now()-t0)/1000,SPAN=40;
+function log(m){$('log').insertAdjacentHTML('afterbegin',`<div><span class="stat ltr">${now().toFixed(1)}ש</span> ${m}</div>`)}
+function init(){t0=performance.now();state='closed';win=[];events=[];waste=0;openedAt=0;$('log').innerHTML='';log('התחלה: המפסק סגור (Closed)')}
+function setState(s){state=s;if(s==='open'){openedAt=now();log('<b class="bad">פתיחה:</b> יותר מדי כישלונות. מפסיקים לקרוא ל־B')}
+ if(s==='half')log('<b class="warn">Half-open:</b> שולחים קריאת ניסיון אחת');if(s==='closed'){win=[];log('<b class="ok">סגירה:</b> B חזר לעבוד')}}
+function call(){const t=now();
+ if(!enabled){const ok=healthy;if(!ok)waste+=2;events.push({t,k:ok?'ok':'fail'});return}
+ if(state==='open'){if(t-openedAt>=5)setState('half');else{events.push({t,k:'fast'});return}}
+ if(state==='half'){const ok=healthy;if(!ok)waste+=2;events.push({t,k:'trial'});if(ok)setState('closed');else setState('open');return}
+ const ok=healthy;if(!ok)waste+=2;events.push({t,k:ok?'ok':'fail'});win.push(ok);if(win.length>10)win.shift();
+ if(win.filter(x=>!x).length>=5)setState('open')}
+function draw(){const t=now();
+ ['Closed','Open','Half'].forEach(s=>$('s'+s).classList.toggle('on',enabled&&state===s.toLowerCase()));
+ $('info').textContent=!enabled?'בלי מפסק: כל קריאה נשלחת ל־B, גם כשהוא למטה.':state==='open'?`המפסק פתוח. ניסיון חוזר בעוד ${Math.max(0,5-(t-openedAt)).toFixed(1)}ש`:state==='closed'?`כישלונות ב־10 האחרונות: ${win.filter(x=>!x).length}/5`:'ממתין לתוצאת הניסיון';
+ $('waste').textContent=waste+'ש';const tr=$('track');tr.innerHTML='';
+ for(const e of events)if(t-e.t<=SPAN)tr.insertAdjacentHTML('beforeend',`<div class="dot d-${e.k}" style="left:${(e.t-(t-SPAN))/SPAN*100}%"></div>`);
+ requestAnimationFrame(draw)}
+$('health').onclick=()=>{healthy=!healthy;$('health').textContent=healthy?'שירות B: תקין ✅':'שירות B: נכשל ❌';log(healthy?'B חזר לעבוד':'B התחיל להיכשל')};
+$('cbt').onclick=()=>{enabled=!enabled;$('cbt').classList.toggle('on',enabled);$('cbt').textContent=enabled?'מפסק: מופעל':'מפסק: כבוי';state='closed';win=[]};
+$('reset').onclick=()=>{healthy=true;$('health').textContent='שירות B: תקין ✅';init()};
+init();setInterval(call,600);draw();
+</script></body></html>

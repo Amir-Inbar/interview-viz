@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CAP · CP מול AP בזמן partition</title><link rel="stylesheet" href="viz.css">
+<style>
+.nodes{display:flex;justify-content:space-around;align-items:center;direction:ltr;margin:10px 0}
+.nd{border:2px solid var(--acc);border-radius:12px;padding:12px 18px;text-align:center;min-width:130px}
+.nd .val{font-size:26px;font-weight:700}
+.link{flex:1;height:4px;margin:0 10px;background:var(--ok);position:relative;border-radius:2px;transition:background .3s}
+.link.cut{background:repeating-linear-gradient(90deg,var(--bad) 0 8px,transparent 8px 14px)}
+.link span{position:absolute;top:-22px;left:0;right:0;text-align:center;font-size:12px;color:var(--muted)}
+</style></head><body>
+<h1>CAP: מה קורה כשהרשת נחתכת</h1>
+<p class="sub">שני עותקים של אותו נתון. כשאין partition, אפשר גם עקביות וגם זמינות. כשיש partition, צריך לבחור: לסרב לבקשות (CP) או לענות עם נתון שאולי לא עדכני (AP).</p>
+<div class="btns">
+  <button id="cp" class="on">מצב CP</button><button id="ap">מצב AP</button>
+  <button id="part">✂️ לחתוך את הרשת</button><button id="reset">איפוס</button>
+</div>
+<div class="row">
+  <div class="nodes">
+    <div class="nd"><div>צומת A</div><div class="val" id="va">100</div><div class="btns" style="justify-content:center;margin:6px 0 0"><button id="wa">כתיבה +10</button><button id="ra">קריאה</button></div></div>
+    <div class="link" id="link"><span id="lt">שכפול פעיל</span></div>
+    <div class="nd"><div>צומת B</div><div class="val" id="vb">100</div><div class="btns" style="justify-content:center;margin:6px 0 0"><button id="wb">כתיבה −30</button><button id="rb">קריאה</button></div></div>
+  </div>
+</div>
+<div class="grid">
+  <div class="row"><h2>יומן</h2><div class="log" id="log"></div></div>
+  <div class="row"><h2>מה לזכור</h2><div class="stat" id="tip"></div></div>
+</div>
+<div class="note">PACELC מוסיף את החלק שקורה רוב הזמן: גם כשאין partition, יש בחירה בין latency לעקביות. שכפול סינכרוני עקבי אבל איטי, אסינכרוני מהיר אבל עלול להחזיר נתון ישן.</div>
+<script>
+const $=id=>document.getElementById(id);
+let mode,cut,A,B,lastA,lastB;
+function log(m){$('log').insertAdjacentHTML('afterbegin',`<div>${m}</div>`)}
+function init(){mode='CP';cut=false;A=B=100;lastA=lastB=0;$('log').innerHTML='';log('שני הצמתים מסונכרנים: 100');ui()}
+function ui(){$('va').textContent=A;$('vb').textContent=B;$('cp').classList.toggle('on',mode==='CP');$('ap').classList.toggle('on',mode==='AP');
+ $('link').classList.toggle('cut',cut);$('lt').textContent=cut?'Partition: אין תקשורת':'שכפול פעיל';$('part').textContent=cut?'🔗 לחבר את הרשת':'✂️ לחתוך את הרשת';
+ $('tip').innerHTML=mode==='CP'?'<b>CP</b>: בזמן partition מסרבים לבקשות שלא ניתן לאמת מול הרוב. מתאים לכסף, מלאי, הזמנות. דוגמאות: מסד נתונים רלציוני עם primary יחיד, ZooKeeper, etcd.':'<b>AP</b>: תמיד עונים, גם אם התשובה לא עדכנית, ומיישבים התנגשויות אחר כך. מתאים לפיד, לייקים, עגלת קניות. דוגמאות: Cassandra, DynamoDB (ברירת מחדל).'}
+function write(node,d){const me=node==='A'?'A':'B';
+ if(!cut){A+=d;B=A;log(`כתיבה ב־${me}: ${d>0?'+':''}${d} ← שוכפל לשני הצמתים (${A}) <span class="ok">✓</span>`)}
+ else if(mode==='CP'){log(`<span class="bad">כתיבה ב־${me} נדחתה:</span> אין קשר לצומת השני, אי אפשר להבטיח עקביות (שגיאה / timeout)`)}
+ else{const t=performance.now();if(me==='A'){A+=d;lastA=t}else{B+=d;lastB=t}log(`<span class="warn">כתיבה ב־${me} התקבלה מקומית:</span> ${me}=${me==='A'?A:B}, הצומת השני לא יודע`)}ui()}
+function read(node){const me=node==='A'?'A':'B',v=me==='A'?A:B;
+ if(!cut)log(`קריאה מ־${me}: ${v} <span class="ok">עדכני</span>`);
+ else if(mode==='CP')log(`<span class="bad">קריאה מ־${me} נדחתה:</span> לא ניתן לוודא שזה הערך העדכני`);
+ else log(`קריאה מ־${me}: ${v} <span class="warn">(אולי לא עדכני: ${A!==B?'A='+A+', B='+B:'כרגע זהים'})</span>`)}
+$('wa').onclick=()=>write('A',10);$('wb').onclick=()=>write('B',-30);$('ra').onclick=()=>read('A');$('rb').onclick=()=>read('B');
+$('cp').onclick=()=>{mode='CP';ui()};$('ap').onclick=()=>{mode='AP';ui()};
+$('part').onclick=()=>{cut=!cut;if(cut)log('<b>✂️ partition:</b> הצמתים לא רואים זה את זה');
+ else{if(A!==B){const w=lastA>=lastB?'A':'B',v=w==='A'?A:B;log(`<b>🔗 הרשת חזרה.</b> התנגשות: A=${A}, B=${B}. ‏Last-write-wins בוחר ב־${w} (${v}). <span class="bad">הכתיבה של הצד השני אבדה.</span> חלופות: CRDT, ‏vector clocks, יישוב באפליקציה`);A=B=v}
+ else log('<b>🔗 הרשת חזרה.</b> אין הבדלים לסנכרן')}ui()};
+$('reset').onclick=init;init();
+</script></body></html>

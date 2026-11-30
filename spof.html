@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SPOF · נקודת כשל יחידה</title><link rel="stylesheet" href="viz.css">
+<style>
+.tiers{display:flex;gap:10px;direction:ltr;align-items:stretch;overflow-x:auto;padding-bottom:4px}
+.tc{flex:1;min-width:120px;border:2px solid var(--line);border-radius:10px;padding:8px;text-align:center}
+.tc.spof{border-color:var(--bad)}.tc h3{font-size:13px;margin:0 0 6px}
+.tag{font-size:11px;font-weight:700;height:16px}
+.node{display:block;width:100%;margin:5px 0;padding:6px 4px;border-radius:6px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:12.5px;color:var(--fg)}
+.node.dead{background:var(--bad);color:#fff;text-decoration:line-through;border-color:var(--bad)}
+.addb{font-size:12px;padding:3px 8px}
+.arrow{align-self:center;color:var(--muted)}
+</style></head><body>
+<h1>נקודת כשל יחידה (SPOF)</h1>
+<p class="sub">לחץ על רכיב כדי להפיל אותו. שכבה עם עותק אחד בלבד מסומנת באדום: היא SPOF. הוסף עותקים ונסה שוב.</p>
+<div class="row"><div class="tiers" id="tiers"></div></div>
+<div class="grid">
+  <div class="row"><h2>מצב המערכת</h2><div class="big" id="status"></div><div class="stat" id="why"></div></div>
+  <div class="row"><h2>SPOF שנשארו</h2><div id="spofs" class="stat"></div></div>
+</div>
+<div class="btns"><button id="heal">להחזיר את כל הרכיבים</button><button id="reset">איפוס לארכיטקטורה בסיסית</button></div>
+<div class="note">ב־SPOF חשוב גם מה שלא רואים בשרטוט: אזור (AZ) אחד, DNS יחיד, סוד או תעודה שפגים, מפתח הצפנה אחד, או אדם אחד שרק הוא יודע לעשות deploy.</div>
+<script>
+const $=id=>document.getElementById(id);
+let T;
+function init(){T=[{k:'lb',name:'Load Balancer',nodes:[true],req:true},{k:'app',name:'אפליקציה',nodes:[true],req:true},
+ {k:'cache',name:'Redis Cache',nodes:[true],req:false},{k:'db',name:'מסד נתונים',nodes:[true],req:true,db:true}];render()}
+function label(t,i){return t.db?(i===0?'Primary':'Replica '+i):t.name.split(' ')[0]+' '+(i+1)}
+function render(){const c=$('tiers');c.innerHTML='';
+ T.forEach((t,ti)=>{if(ti)c.insertAdjacentHTML('beforeend','<div class="arrow">→</div>');
+  const spof=t.nodes.length===1&&t.req;
+  c.insertAdjacentHTML('beforeend',`<div class="tc ${spof?'spof':''}"><div class="tag bad">${spof?'SPOF':''}</div><h3>${t.name}</h3>${t.nodes.map((a,i)=>`<button class="node ${a?'':'dead'}" data-t="${ti}" data-i="${i}">${label(t,i)}</button>`).join('')}<button class="addb" data-add="${ti}" ${t.nodes.length>=3?'disabled':''}>+ עותק</button></div>`)});
+ c.querySelectorAll('.node').forEach(b=>b.onclick=()=>{const t=T[b.dataset.t];t.nodes[b.dataset.i]=!t.nodes[b.dataset.i];render()});
+ c.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{T[b.dataset.add].nodes.push(true);render()});
+ const down=T.filter(t=>t.req&&!t.nodes.some(x=>x)),cacheDown=!T[2].nodes.some(x=>x),db=T[3],failover=!db.nodes[0]&&db.nodes.slice(1).some(x=>x);
+ if(down.length){$('status').innerHTML='<span class="bad">המערכת למטה ⛔</span>';$('why').textContent='אין אף עותק חי בשכבה: '+down.map(t=>t.name).join(', ')}
+ else if(cacheDown||failover){$('status').innerHTML='<span class="warn">עובד, במצב מוחלש ⚠️</span>';
+  $('why').textContent=[cacheDown?'ה־cache למטה: כל הקריאות הולכות למסד הנתונים, יותר איטי ויותר עומס עליו (זה cache שהוא לא חובה, ולכן לא SPOF)':'',failover?'ה־Primary נפל: מתבצע failover ל־Replica. כמה שניות של כתיבות שנכשלו, ואולי איבוד של כתיבות אחרונות אם השכפול אסינכרוני':''].filter(Boolean).join(' · ')}
+ else{$('status').innerHTML='<span class="ok">תקין ✅</span>';$('why').textContent='כל השכבות פעילות'}
+ const sp=T.filter(t=>t.req&&t.nodes.length===1);$('spofs').innerHTML=sp.length?sp.map(t=>'• '+t.name).join('<br>'):'<span class="ok">אין SPOF ברמת השכבות 🎉</span>'}
+$('heal').onclick=()=>{T.forEach(t=>t.nodes=t.nodes.map(()=>true));render()};
+$('reset').onclick=init;init();
+</script></body></html>
