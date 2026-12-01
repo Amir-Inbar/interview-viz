@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Session מול Token (JWT)</title><link rel="stylesheet" href="viz.css">
+<style>.flow{font-size:13px;direction:ltr;text-align:left;font-family:ui-monospace,Menlo,Consolas,monospace;line-height:1.7}.cnt{display:flex;gap:16px;flex-wrap:wrap}</style>
+</head><body>
+<h1>הזדהות עם Session מול Token (JWT)</h1>
+<p class="sub">אותה מערכת, שתי שיטות. ‏Session: השרת זוכר אותך (ב־Redis), והלקוח מחזיק רק מזהה. ‏Token: הלקוח מחזיק טוקן חתום, והשרת רק בודק את החתימה, בלי לזכור כלום.</p>
+<div class="btns"><button data-m="s" class="on">Session ב־Redis</button><button data-m="j">JWT</button><button data-m="d">JWT + רשימה שחורה (jti)</button></div>
+<div class="btns"><button id="login">🔑 התחברות</button><button id="req">📨 בקשה</button><button id="req10">📨 ×10 בקשות</button><button id="revoke">⛔ ניתוק (המחשב נגנב)</button><button id="reset">איפוס</button></div>
+<div class="grid">
+  <div class="row"><h2>מה קורה בכל בקשה</h2><div class="flow" id="flow"></div></div>
+  <div class="row"><h2>מונים</h2><div class="cnt"><div><div class="big" id="lk">0</div><div class="stat">פניות ל־Redis</div></div><div><div class="big" id="okc">0</div><div class="stat">בקשות שעברו</div></div><div><div class="big" id="badc">0</div><div class="stat">נדחו (401)</div></div></div>
+  <div class="stat" id="tok" style="margin-top:8px"></div></div>
+</div>
+<div class="row"><h2>יומן</h2><div class="log" id="log"></div></div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+const FLOW={s:'client  --Cookie: sid=8f3a-->  server\nserver  --GET session:8f3a-->  Redis\nRedis   --{user: dana}-->  server\n=> a lookup on every request',
+ j:'client  --Bearer eyJhbGc...-->  server\nserver: verify signature + exp locally\n=> no lookup, any server can verify',
+ d:'client  --Bearer eyJ...(jti=77)-->  server\nserver: verify signature + exp\nserver  --EXISTS revoked:77-->  Redis\n=> a small lookup, only to check revocation'};
+const NOTE={s:'<b>Session:</b> קל לבטל: מוחקים את ה־session וזהו. המחיר: פנייה ל־Redis בכל בקשה, ו־Redis הוא תלות קריטית (שכפול, SPOF).',
+ j:'<b>JWT:</b> אין פנייה לשום store, וכל שרת מאמת לבד. קל מאוד להרחיב. המחיר: אחרי "ניתוק" הטוקן <b>ממשיך לעבוד</b> עד ה־exp. לכן נותנים לו חיים קצרים (5–15 דקות) ומוסיפים refresh token.',
+ d:'<b>JWT + רשימה שחורה:</b> ביטול מיידי, ופנייה ל־Redis רק כדי לבדוק אם ה־jti בוטל. הרשימה קטנה ומנקה את עצמה (TTL עד ה־exp). זו פשרה בין שתי השיטות.'};
+let mode='s',st;
+function init(){st={logged:false,revoked:false,exp:0,lk:0,ok:0,bad:0,t0:performance.now()};$('log').innerHTML='';ui()}
+const now=()=>(performance.now()-st.t0)/1000;
+function log(m,c){$('log').insertAdjacentHTML('afterbegin',`<div class="${c||''}">${now().toFixed(1)}ש · ${m}</div>`)}
+function ui(){document.querySelectorAll('[data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===mode));$('flow').textContent=FLOW[mode];$('note').innerHTML=NOTE[mode];
+ $('lk').textContent=st.lk;$('okc').textContent=st.ok;$('badc').textContent=st.bad;
+ $('tok').textContent=!st.logged?'לא מחובר':mode==='s'?(st.revoked?'ה־session נמחק מ־Redis':'session פעיל ב־Redis'):`טוקן ${st.revoked?'"נותק"':'פעיל'} · יפוג בעוד ${Math.max(0,st.exp-now()).toFixed(0)}ש`}
+function request(){if(!st.logged){st.bad++;log('בקשה בלי התחברות ← 401','bad');ui();return}
+ if(mode==='s'){st.lk++;if(st.revoked){st.bad++;log('Redis: אין session כזה ← 401','bad')}else{st.ok++;log('Redis מצא את ה־session ← 200','ok')}}
+ else{if(now()>st.exp){st.bad++;log('הטוקן פג תוקף (exp) ← 401. צריך refresh','bad');ui();return}
+  if(mode==='d'){st.lk++;if(st.revoked){st.bad++;log('ה־jti ברשימה השחורה ← 401','bad');ui();return}}
+  if(st.revoked&&mode==='j'){st.ok++;log('⚠️ "נותק", אבל הטוקן עדיין תקף ← 200. התוקף ממשיך לעבוד!','warn')}else{st.ok++;log('החתימה תקינה ← 200 (בלי פנייה לשום store)'+(mode==='d'?', חוץ מבדיקת jti':''),'ok')}}
+ ui()}
+$('login').onclick=()=>{st.logged=true;st.revoked=false;st.exp=now()+20;log(mode==='s'?'התחברות: נוצר session ב־Redis, ונשלח cookie עם sid':'התחברות: הונפק JWT חתום, exp בעוד 20ש (בהדמיה)');ui()};
+$('req').onclick=request;$('req10').onclick=()=>{for(let i=0;i<10;i++)request()};
+$('revoke').onclick=()=>{if(!st.logged)return;st.revoked=true;log(mode==='s'?'ניתוק: DEL session מ־Redis. מיידי':mode==='j'?'ניתוק: אין מה למחוק בשרת. הטוקן אצל התוקף עד ה־exp':'ניתוק: SET revoked:jti עם TTL עד ה־exp','warn');ui()};
+$('reset').onclick=init;
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;init()});
+setInterval(()=>{if(st.logged&&mode!=='s')ui()},500);init();
+</script></body></html>

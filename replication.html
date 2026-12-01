@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PACELC · שכפול סינכרוני מול אסינכרוני</title><link rel="stylesheet" href="viz.css">
+<style>
+.nodes{display:flex;gap:10px;justify-content:space-around;flex-wrap:wrap;direction:ltr}
+.nd{border:2px solid var(--line);border-radius:12px;padding:10px;min-width:150px;text-align:center}
+.nd.pri{border-color:var(--acc)}.nd.dead{border-color:var(--bad);opacity:.5}.nd.lag{border-color:var(--warn)}
+.nd .v{font-size:26px;font-weight:700}
+</style></head><body>
+<h1>PACELC: מה קורה כשאין partition</h1>
+<p class="sub">‏Primary אחד ושתי replicas. כל כתיבה מעלה את הערך ב־1. בשכפול <b>סינכרוני</b>, ה־primary מחכה לאישור מה־replicas לפני שהוא עונה (EC). בשכפול <b>אסינכרוני</b>, הוא עונה מיד ומשכפל ברקע (EL).</p>
+<div class="btns"><button data-m="sync">סינכרוני (EC)</button><button data-m="async" class="on">אסינכרוני (EL)</button><button data-m="semi">חצי־סינכרוני</button></div>
+<label class="sl">זמן השכפול ל־replica (מרחק או עומס): <b id="lgv"></b> ms<input type="range" id="lg" min="50" max="3000" step="50" value="1500"></label>
+<div class="btns"><button id="w">✍️ כתיבה (+1)</button><button id="r">📖 קריאה מ־replica 1</button><button id="crash">💥 ה־primary קורס</button><button id="reset">איפוס</button></div>
+<div class="row"><div class="nodes" id="nodes"></div></div>
+<div class="grid">
+  <div class="row"><h2>זמן כתיבה שהלקוח חווה</h2><div class="big" id="wl">—</div><div class="stat" id="ws"></div></div>
+  <div class="row"><h2>יומן</h2><div class="log" id="log"></div></div>
+</div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+const NOTE={sync:'<b>סינכרוני:</b> כל replica עדכנית, ונפילה של ה־primary לא מאבדת כתיבות שאושרו. המחיר: כל כתיבה איטית כמו ה־replica האיטית ביותר. ואם replica נתקעת, הכתיבות נתקעות.',
+ async:'<b>אסינכרוני:</b> כתיבה מהירה. המחיר: replication lag. קריאה מ־replica עלולה להחזיר ערך ישן, ואם ה־primary קורס לפני השכפול, כתיבות שאושרו <b>נעלמות</b>.',
+ semi:'<b>חצי־סינכרוני:</b> מחכים לאישור מ־replica <b>אחת</b> בלבד. כל כתיבה מאושרת קיימת בשני מקומות, ולא מחכים לאיטית. זו פשרה נפוצה (MySQL semi-sync). ‏quorum (W + R > N) הוא רעיון דומה.'};
+let mode='async',N,t0,log=[];
+function init(){N=[{n:'Primary',v:0,pri:1,alive:1},{n:'Replica 1',v:0,alive:1},{n:'Replica 2',v:0,alive:1}];t0=performance.now();$('log').innerHTML='';$('wl').textContent='—';$('ws').textContent='';ui()}
+const lag=()=>+$('lg').value,now=()=>((performance.now()-t0)/1000).toFixed(1);
+function L(m,c){$('log').insertAdjacentHTML('afterbegin',`<div class="${c||''}">${now()}ש · ${m}</div>`)}
+function ui(){document.querySelectorAll('[data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===mode));$('lgv').textContent=lag();$('note').innerHTML=NOTE[mode];
+ const p=N.find(x=>x.pri&&x.alive);$('nodes').innerHTML=N.map(x=>{const behind=p&&x.alive&&!x.pri&&x.v<p.v;return`<div class="nd ${x.pri?'pri':''} ${!x.alive?'dead':''} ${behind?'lag':''}"><div>${x.n}${x.pri?' ⭐':''}</div><div class="v">${x.alive?x.v:'💀'}</div><div class="stat">${!x.alive?'נפל':behind?'מפגר ב־'+(p.v-x.v):'מעודכן'}</div></div>`}).join('')}
+function replicate(val,i,ms){setTimeout(()=>{if(N[i].alive&&!N[i].pri){N[i].v=Math.max(N[i].v,val);ui()}},ms)}
+$('w').onclick=()=>{const p=N.find(x=>x.pri&&x.alive);if(!p){L('אין primary חי ← הכתיבה נכשלה','bad');return}
+ p.v++;const val=p.v,reps=N.map((x,i)=>i).filter(i=>!N[i].pri&&N[i].alive),d=reps.map(i=>lag()*(i===1?1:1.6));
+ reps.forEach((i,k)=>replicate(val,i,d[k]));
+ const wait=mode==='async'?0:mode==='sync'?Math.max(0,...d):Math.min(...d);
+ const ack=()=>{$('wl').textContent=(wait+5)+'ms';$('ws').textContent=mode==='async'?'מיד: ה־primary כתב וענה':mode==='sync'?'חיכינו לכל ה־replicas':'חיכינו ל־replica הראשונה';L(`כתיבה ${val} אושרה ללקוח (${wait+5}ms)`,'ok');ui()};
+ wait?setTimeout(ack,wait):ack();ui()};
+$('r').onclick=()=>{const r=N[1],p=N.find(x=>x.pri&&x.alive);if(!r.alive){L('replica 1 לא זמינה','bad');return}
+ const stale=p&&r.v<p.v;L(`קריאה מ־replica 1: ${r.v}`+(stale?` ⚠️ ישן (ב־primary כבר ${p.v})`:' ✓'),stale?'warn':'ok')};
+$('crash').onclick=()=>{const p=N.find(x=>x.pri&&x.alive);if(!p)return;p.alive=0;p.pri=0;
+ const cand=N.filter(x=>x.alive).sort((a,b)=>b.v-a.v)[0];if(!cand){ui();return}cand.pri=1;const lost=p.v-cand.v;
+ L(`ה־primary קרס. ${cand.n} עלתה להיות primary (failover) עם הערך ${cand.v}.`+(lost>0?` <b class="bad">${lost} כתיבות שאושרו ללקוח אבדו!</b>`:' לא אבדו כתיבות ✓'),lost>0?'bad':'ok');ui()};
+$('reset').onclick=init;$('lg').oninput=ui;
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{mode=b.dataset.m;init()});
+init();
+</script></body></html>

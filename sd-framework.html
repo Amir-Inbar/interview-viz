@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>מסגרת לראיון System Design · 45 דקות</title><link rel="stylesheet" href="viz.css">
+<style>
+.tl{display:flex;height:46px;border-radius:8px;overflow:hidden;border:1px solid var(--line);direction:ltr;position:relative;cursor:pointer}
+.ph{display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:600;color:#fff;border-left:1px solid rgba(255,255,255,.4);text-align:center;padding:2px}
+.ph.sel{outline:3px solid var(--fg);outline-offset:-3px}
+.cur{position:absolute;top:0;bottom:0;width:3px;background:var(--fg)}
+.det h2{margin-top:0}.det ul{margin:4px 0;padding-inline-start:18px;font-size:13.5px}
+</style></head><body>
+<h1>מסגרת לראיון System Design: ארבעה שלבים ב־45 דקות</h1>
+<p class="sub">לחצו על שלב כדי לראות מה עושים בו. אפשר גם להפעיל טיימר אימון, שמראה באיזה שלב אתם אמורים להיות עכשיו.</p>
+<div class="tl" id="tl"><div class="cur" id="cur" style="left:0"></div></div>
+<div class="btns" style="margin-top:8px"><button id="start">▶ טיימר אימון (45 דקות)</button><button id="fast">⏩ ×30 להדגמה</button><button id="stop">⏹ עצירה</button><span class="stat" id="clock"></span></div>
+<div class="row det" id="det"></div>
+<script>
+const $=id=>document.getElementById(id);
+const PH=[{n:'1. הבנה והיקף',m:7,c:'#8250df',
+ do:['לשאול על פיצ\'רים: מה בפנים ומה בחוץ','לשאול על משתמשים ועומס: כמה DAU, יחס קריאה לכתיבה, ‏peak','דרישות לא פונקציונליות: latency, זמינות, עקביות','הערכה גסה (back-of-the-envelope): ‏QPS, אחסון, רוחב פס','לסגור: "אז אנחנו בונים X, עבור Y, עם Z"'],
+ out:'רשימת דרישות קצרה על הלוח, ומספרים',bad:['לקפוץ ישר לציור','לא לשאול על נפח','לתכנן למיליארד משתמשים בלי סיבה']},
+ {n:'2. תכנון ברמה גבוהה',m:13,c:'#0969da',
+ do:['להגדיר API: ‏endpoints ראשיים, קלט ופלט','לצייר את ה־data flow: לקוח ← LB ← שירותים ← DB, ‏cache, תור','לבחור מסד נתונים ולתת סיבה','לעבור על זרימה אחת מקצה לקצה','לקבל הסכמה: "זה הכיוון. במה תרצה שנעמיק?"'],
+ out:'תרשים שעובד, ש־80% מהמערכת רואים בו',bad:['לצלול לפרטים לפני שיש תמונה מלאה','לא לבקש משוב מהמראיין']},
+ {n:'3. העמקה (Deep dive)',m:20,c:'#1a7f37',
+ do:['להעמיק ב־2–3 רכיבים: מה שהמראיין ביקש, או מה שהכי קשה','צווארי בקבוק ונקודות כשל: SPOF, ‏hot keys, ‏thundering herd','הרחבה: cache, ‏sharding, ‏replication, תורים','להגיד טרייד־אופים בקול: "בחרתי X כי..., המחיר הוא..."','מקרי קצה: retry, ‏idempotency, סדר הודעות'],
+ out:'פתרון מעמיק לחלקים הקשים, עם נימוקים',bad:['להעמיק בדבר טריוויאלי','רק לפרט טכנולוגיות בלי להסביר למה']},
+ {n:'4. סיכום',m:5,c:'#9a6700',
+ do:['לחזור על התכנון בשתי דקות','צווארי בקבוק שנשארו, ומה הייתי משפר עם עוד זמן','תפעול: ניטור, ‏metrics, ‏alerts, ‏rollout','איך זה גדל פי 10'],
+ out:'מראה בגרות: אתה יודע מה חסר',bad:['"נראה לי שסיימנו"','להציג תכנון כמושלם']}];
+const TOT=PH.reduce((a,p)=>a+p.m,0);let sel=0,t=0,tm=null,speed=1;
+function bar(){$('tl').querySelectorAll('.ph').forEach(e=>e.remove());let acc=0;
+ PH.forEach((p,i)=>{const d=document.createElement('div');d.className='ph'+(i===sel?' sel':'');d.style.width=(p.m/TOT*100)+'%';d.style.background=p.c;d.innerHTML=`${p.n}<br>${acc}–${acc+p.m}′`;acc+=p.m;d.onclick=()=>{sel=i;bar();det()};$('tl').insertBefore(d,$('cur'))})}
+function det(){const p=PH[sel];$('det').innerHTML=`<h2>${p.n} · ${p.m} דקות</h2><div class="stat">מה עושים:</div><ul>${p.do.map(x=>`<li>${x}</li>`).join('')}</ul><div class="stat">מה צריך לצאת מהשלב: <b>${p.out}</b></div><div class="stat" style="margin-top:6px">טעויות נפוצות:</div><ul>${p.bad.map(x=>`<li class="bad">${x}</li>`).join('')}</ul>`}
+function tick(){t+=speed;if(t>=TOT*60){t=TOT*60;clearInterval(tm);tm=null}
+ $('cur').style.left=(t/(TOT*60)*100)+'%';let acc=0,idx=0;for(let i=0;i<PH.length;i++){if(t/60<acc+PH[i].m){idx=i;break}acc+=PH[i].m;idx=i}
+ if(idx!==sel){sel=idx;bar();det()}const mm=Math.floor(t/60),ss=Math.floor(t%60);$('clock').textContent=`${mm}:${String(ss).padStart(2,'0')} · עכשיו: ${PH[sel].n}`}
+$('start').onclick=()=>{clearInterval(tm);speed=1;t=0;tm=setInterval(tick,1000)};
+$('fast').onclick=()=>{clearInterval(tm);speed=30;t=0;tm=setInterval(tick,1000)};
+$('stop').onclick=()=>{clearInterval(tm);tm=null};
+bar();det();
+</script></body></html>

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JWT · מבנה, חתימה, HS256 מול RS256</title><link rel="stylesheet" href="viz.css">
+<style>
+.tok{direction:ltr;text-align:left;word-break:break-all;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace;padding:8px;border-radius:6px;background:var(--bg);border:1px solid var(--line)}
+.h{color:#cf222e}.p{color:#8250df}.s{color:#0969da}
+@media (prefers-color-scheme:dark){.h{color:#ff7b72}.p{color:#d2a8ff}.s{color:#79c0ff}}
+pre.dec{direction:ltr;text-align:left;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;margin:4px 0;white-space:pre-wrap}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;margin-top:6px}
+.svc{border:1px solid var(--line);border-radius:8px;padding:6px;text-align:center;font-size:12.5px}.svc.leak{border-color:var(--bad);border-width:2px}
+</style></head><body>
+<h1>JWT: מה יש בפנים, ולמה אי אפשר לזייף אותו</h1>
+<p class="sub">‏JWT בנוי משלושה חלקים מופרדים בנקודה: <span class="h">header</span>.<span class="p">payload</span>.<span class="s">signature</span>. שני הראשונים רק <b>מקודדים</b> (Base64URL), ולכן כל אחד יכול לקרוא אותם. החתימה מבטיחה שאף אחד לא <b>שינה</b> אותם.</p>
+<div class="row">
+  <div class="btns"><span>role:</span><select id="role"><option>viewer</option><option>admin</option></select><button id="sign">✍️ הנפקה (שרת ההזדהות חותם)</button><button id="tamper">😈 התוקף משנה ל־admin</button><button id="verify">🔍 אימות בשירות</button></div>
+  <div class="tok" id="tok"></div>
+  <div class="grid" style="margin-top:8px"><div><div class="stat">‏header אחרי פענוח (כל אחד יכול)</div><pre class="dec" id="dh"></pre></div><div><div class="stat">‏payload אחרי פענוח (כל אחד יכול)</div><pre class="dec" id="dp"></pre></div></div>
+  <div class="note" id="n1"></div>
+</div>
+<h1 style="margin-top:18px">‏HS256 מול RS256: מי מחזיק איזה מפתח</h1>
+<div class="row">
+  <div class="btns"><button data-alg="HS256" class="on">HS256 (סוד משותף)</button><button data-alg="RS256">RS256 (פרטי + ציבורי)</button><button id="leak">💧 שירות orders דלף</button><button id="r2">איפוס</button></div>
+  <div class="keys" id="keys"></div>
+  <div class="note" id="n2"></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const b64=s=>btoa(unescape(encodeURIComponent(s))).replace(/=+$/,'').replace(/\+/g,'-').replace(/\//g,'_');
+function mac(s,k){let h=2166136261;for(const c of k+'|'+s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)>>>0}let o='';for(let i=0;i<5;i++){h=Math.imul(h^(h>>>13),2246822519)>>>0;o+=h.toString(16).padStart(8,'0')}return b64(o).slice(0,43)}
+const SECRET='auth-server-private-key';let H,P,S,tampered=false;
+function render(){$('tok').innerHTML=S?`<span class="h">${b64(JSON.stringify(H))}</span>.<span class="p">${b64(JSON.stringify(P))}</span>.<span class="s">${S}</span>`:'(עוד לא הונפק טוקן)';
+ $('dh').textContent=S?JSON.stringify(H,null,1):'';$('dp').textContent=S?JSON.stringify(P,null,1):''}
+$('sign').onclick=()=>{H={alg:'RS256',typ:'JWT',kid:'2026-11'};P={sub:'alice',tenant:'A',role:$('role').value,aud:'orders',iat:1764590400,exp:1764591300,jti:'7f3c-91'};
+ S=mac(b64(JSON.stringify(H))+'.'+b64(JSON.stringify(P)),SECRET);tampered=false;render();
+ $('n1').innerHTML='הונפק טוקן. שימו לב: את ה־payload רואים בטקסט גלוי אחרי פענוח, ולכן <b>אסור לשים בו סודות</b> (סיסמה, שכר, מספר תעודת זהות). ‏exp − iat = 15 דקות.'};
+$('tamper').onclick=()=>{if(!S){$('n1').textContent='קודם תנפיק טוקן.';return}P={...P,role:'admin'};tampered=true;render();
+ $('n1').innerHTML='התוקף פענח את ה־payload, שינה את role ל־admin, וקידד מחדש. זה קל. אבל את החתימה הוא לא יכול לחשב מחדש, כי אין לו את המפתח הפרטי. החתימה נשארה הישנה.'};
+$('verify').onclick=()=>{if(!S){$('n1').textContent='קודם תנפיק טוקן.';return}const exp=mac(b64(JSON.stringify(H))+'.'+b64(JSON.stringify(P)),SECRET),ok=exp===S;
+ $('n1').innerHTML=ok?'<span class="ok">✅ החתימה תואמת.</span> השירות בודק גם exp, ‏iss ו־aud (שהטוקן מיועד ל־orders), ואז קורא את role מה־payload בלי לפנות לשום DB.':`<span class="bad">❌ החתימה לא תואמת ← 401.</span> השירות חישב חתימה על ה־header וה־payload שהגיעו, וקיבל <span class="ltr">${exp.slice(0,12)}…</span> במקום <span class="ltr">${S.slice(0,12)}…</span>. כל שינוי בתו אחד שובר את החתימה.`};
+let alg='HS256',leaked=false;const SV=['auth-server','orders','billing','inventory','search','notifications'];
+function keys(){document.querySelectorAll('[data-alg]').forEach(b=>b.classList.toggle('on',b.dataset.alg===alg));
+ $('keys').innerHTML=SV.map(s=>{const auth=s==='auth-server',k=alg==='HS256'?'🔑 סוד משותף (חותם + מאמת)':auth?'🔐 מפתח פרטי (חותם)':'🔓 מפתח ציבורי (מאמת בלבד)';
+  return`<div class="svc ${leaked&&s==='orders'?'leak':''}"><b class="ltr">${s}</b><br>${k}</div>`}).join('');
+ $('n2').innerHTML=!leaked?(alg==='HS256'?'ב־HS256 אותו סוד גם חותם וגם מאמת. כל שירות שצריך לאמת מחזיק סוד שמאפשר גם <b>להנפיק</b> טוקנים.':'ב־RS256 רק שרת ההזדהות יכול לחתום. כל השאר מביאים את המפתח הציבורי מ־<span class="ltr">/.well-known/jwks.json</span> ושומרים אותו ב־cache. ה־kid בכותרת אומר איזה מפתח לבחור.'):
+  (alg==='HS256'?'<span class="bad">💥 התוקף לקח את הסוד מ־orders.</span> עכשיו הוא יכול להנפיק טוקן עם role=admin לכל tenant, וכל השירותים יקבלו אותו. התיקון: להחליף את הסוד בכל 6 השירותים בבת אחת.':'<span class="ok">😌 התוקף לקח מפתח ציבורי.</span> הוא יכול לאמת טוקנים, אבל לא לייצר אותם. המפתח הזה ממילא ציבורי, ואין שום נזק.')}
+document.querySelectorAll('[data-alg]').forEach(b=>b.onclick=()=>{alg=b.dataset.alg;keys()});
+$('leak').onclick=()=>{leaked=true;keys()};$('r2').onclick=()=>{leaked=false;keys()};
+render();keys();$('n1').textContent='לחצו "הנפקה" כדי להתחיל.';
+</script></body></html>

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OAuth 2.0 + OIDC + PKCE</title><link rel="stylesheet" href="viz.css">
+</head><body>
+<h1>OAuth 2.0, ‏OIDC ו־PKCE: מי שולח מה למי</h1>
+<p class="sub">אפליקציית מובייל רוצה לקרוא את היומן שלך ב־Google, בלי לקבל את הסיסמה שלך. ‏OAuth נותן לה access token עם הרשאה מוגבלת (scope). ‏OIDC מוסיף ID token, שאומר מי אתה. ‏PKCE מגן על הקוד בדרך.</p>
+<div class="btns">
+  <button data-s="normal" class="on">Code flow + PKCE (רגיל)</button><button data-s="noPkce">😈 התקפה בלי PKCE</button><button data-s="pkce">🛡️ אותה התקפה עם PKCE</button><button data-s="cc">שירות מול שירות (Client Credentials)</button>
+  <span style="flex:1"></span><button id="play">▶ הרצה</button><button id="stepb">צעד</button>
+</div>
+<div class="row"><svg id="svg" viewBox="0 0 660 400"></svg></div>
+<div class="grid">
+  <div class="row"><h2>מה כל צד מחזיק</h2><div class="stat" id="hold"></div></div>
+  <div class="row"><h2>הסבר הצעד</h2><div id="note"></div></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const X={U:60,A:190,E:320,S:450,P:590},NM={U:'משתמש',A:'האפליקציה',E:'אפליקציה זדונית',S:'שרת הזדהות',P:'API (יומן)'};
+const SC={
+ normal:{lanes:['U','A','S','P'],intro:'הזרימה המומלצת למובייל ול־SPA.',m:[
+  {f:'A',t:'A',l:'verifier = random(); challenge = SHA256(verifier)',n:'האפליקציה מייצרת סוד רגעי (verifier) ושומרת אותו אצלה. היא תשלח בהתחלה רק את ה־hash שלו.'},
+  {f:'A',t:'S',l:'/authorize?scope=openid calendar.read&code_challenge=...',n:'מפנה את המשתמש לשרת ההזדהות. ה־scope מבקש גם זהות (openid) וגם קריאת יומן. נשלח רק ה־challenge.'},
+  {f:'U',t:'S',l:'login + consent ("לאשר גישה ליומן?")',n:'המשתמש מקליד סיסמה <b>אצל Google בלבד</b>. האפליקציה אף פעם לא רואה את הסיסמה.'},
+  {f:'S',t:'A',l:'redirect ?code=abc (short-lived, one-time)',n:'חוזר authorization code: קצר מועד, לשימוש חד־פעמי. הוא לא טוקן בעצמו.'},
+  {f:'A',t:'S',l:'/token code=abc + code_verifier',n:'האפליקציה מחליפה את הקוד בטוקנים, ושולחת עכשיו את ה־verifier המקורי.'},
+  {f:'S',t:'A',l:'access_token + id_token + refresh_token',n:'השרת בודק ש־SHA256(verifier) שווה ל־challenge מההתחלה. ‏<b>access token</b> מיועד ל־API. ‏<b>id token</b> (זה OIDC) מיועד לאפליקציה ואומר מי המשתמש. ‏<b>refresh token</b> משמש לקבלת access token חדש.'},
+  {f:'A',t:'P',l:'GET /calendar  Authorization: Bearer access_token',n:'ל־API שולחים רק את ה־access token. ה־API בודק את החתימה, ‏exp, ‏aud ו־scope.'},
+  {f:'P',t:'A',l:'200 events[]',n:'הצלחה. האפליקציה קיבלה גישה מוגבלת ליומן, בלי לראות סיסמה.'}],hold:'<b>אפליקציה:</b> verifier (סודי), ואחר כך טוקנים<br><b>שרת:</b> challenge, ‏code'},
+ noPkce:{lanes:['A','E','S','P'],intro:'אפליקציה ציבורית לא יכולה לשמור client secret. בלי PKCE, מי שתופס את הקוד יכול להחליף אותו בטוקן.',m:[
+  {f:'A',t:'S',l:'/authorize?client_id=app (no PKCE)',n:'ההתחלה זהה, אבל בלי challenge.'},
+  {f:'S',t:'E',l:'redirect ?code=abc  (intercepted!)',bad:1,n:'אפליקציה זדונית רשמה את אותו custom URL scheme, ותפסה את ה־redirect עם הקוד.'},
+  {f:'E',t:'S',l:'/token code=abc client_id=app',bad:1,n:'הזדונית מחליפה את הקוד. אין שום דבר שמוכיח שהיא לא האפליקציה המקורית.'},
+  {f:'S',t:'E',l:'access_token ❌',bad:1,n:'השרת נותן לה טוקן.'},
+  {f:'E',t:'P',l:'GET /calendar Bearer ...',bad:1,n:'התוקף קורא את היומן של המשתמש.'},
+  {f:'P',t:'E',l:'200 events[] ❌',bad:1,n:'<span class="bad">דליפה.</span> זו הסיבה ש־PKCE הוא חובה לאפליקציות ציבוריות (ובגרסת OAuth 2.1 הוא חובה לכולם).'}],hold:'<b>תוקף:</b> code ← וגם טוקן'},
+ pkce:{lanes:['A','E','S','P'],intro:'אותה התקפה, אבל עם PKCE.',m:[
+  {f:'A',t:'S',l:'/authorize?code_challenge=SHA256(v)',n:'האפליקציה שולחת רק את ה־hash. ה־verifier נשאר אצלה.'},
+  {f:'S',t:'E',l:'redirect ?code=abc  (intercepted!)',bad:1,n:'הזדונית שוב תופסת את הקוד.'},
+  {f:'E',t:'S',l:'/token code=abc  (no verifier)',bad:1,n:'אבל אין לה את ה־verifier. את ה־challenge היא אולי ראתה, אבל hash לא הופכים.'},
+  {f:'S',t:'E',l:'400 invalid_grant ✓',n:'<span class="ok">נחסם.</span> השרת דורש verifier שה־SHA256 שלו שווה ל־challenge. הקוד לבדו חסר ערך.'}],hold:'<b>תוקף:</b> code בלבד ← חסר ערך'},
+ cc:{lanes:['A','S','P'],intro:'שירות billing קורא לשירות invoices. אין משתמש ואין דפדפן.',m:[
+  {f:'A',t:'S',l:'/token grant_type=client_credentials (id + secret / mTLS)',n:'השירות מזדהה בעצמו. הוא שירות שרת, ולכן מותר לו להחזיק secret (ב־vault, לא בקוד).'},
+  {f:'S',t:'A',l:'access_token (scope=invoices.read, 15m)',n:'טוקן קצר עם scope מצומצם, לפי עקרון ההרשאה המינימלית.'},
+  {f:'A',t:'P',l:'GET /invoices Bearer ...',n:'קריאה רגילה. ה־API מאמת את הטוקן ואת ה־scope.'},
+  {f:'P',t:'A',l:'200',n:'אין כאן ID token, כי אין משתמש לזהות.'}],hold:'<b>billing:</b> client_secret ו־access token'}};
+let sc='normal',i=0,timer=null;
+function draw(){const s=SC[sc],ms=s.m.slice(0,i);let h='';
+ s.lanes.forEach(k=>{h+=`<text x="${X[k]}" y="20" text-anchor="middle" font-weight="700" font-size="12.5">${NM[k]}</text><line x1="${X[k]}" y1="30" x2="${X[k]}" y2="395" stroke="var(--line)" stroke-dasharray="4 4"/>`});
+ ms.forEach((m,j)=>{const y=52+j*42,x1=X[m.f],x2=X[m.t],col=m.bad?'var(--bad)':'var(--acc)';
+  if(m.f===m.t){h+=`<rect x="${x1-6}" y="${y-14}" width="12" height="20" fill="${col}" opacity=".5"/><text x="${x1+12}" y="${y}" font-size="11" font-family="monospace">${m.l}</text>`;return}
+  h+=`<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="${col}" stroke-width="2" marker-end="url(#a${m.bad?'b':''})"/><text x="${(x1+x2)/2}" y="${y-6}" text-anchor="middle" font-size="10.5" font-family="monospace">${m.l}</text>`});
+ $('svg').innerHTML='<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--acc)"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--bad)"/></marker></defs>'+h;
+ $('note').innerHTML=i===0?s.intro:s.m[i-1].n;$('hold').innerHTML=s.hold}
+function stepF(){if(i<SC[sc].m.length){i++;draw()}if(i>=SC[sc].m.length)stop()}
+function stop(){clearInterval(timer);timer=null;$('play').classList.remove('on')}
+function load(k){stop();sc=k;i=0;document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===k));draw()}
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>load(b.dataset.s));
+$('stepb').onclick=stepF;$('play').onclick=()=>{if(timer){stop();return}if(i>=SC[sc].m.length)load(sc);$('play').classList.add('on');timer=setInterval(stepF,1600)};
+load('normal');
+</script></body></html>

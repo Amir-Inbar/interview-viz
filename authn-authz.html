@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AuthN מול AuthZ · 401 מול 403</title><link rel="stylesheet" href="viz.css">
+<style>
+.pipe{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap;margin:10px 0}
+.stg{flex:1;min-width:150px;border:2px solid var(--line);border-radius:10px;padding:8px;font-size:13px;transition:all .3s}
+.stg h3{margin:0 0 4px;font-size:13.5px}.stg.ok{border-color:var(--ok)}.stg.fail{border-color:var(--bad);background:var(--card)}.stg.skip{opacity:.35}
+.chk{font-size:12.5px;margin:2px 0}
+.res{font-size:28px;font-weight:700;text-align:center;direction:ltr}
+.who{display:flex;gap:6px;flex-wrap:wrap}
+</style></head><body>
+<h1>הזדהות מול הרשאה (AuthN מול AuthZ)</h1>
+<p class="sub">כל בקשה עוברת שני שערים, תמיד לפי הסדר. השער הראשון שואל "מי אתה?" (נכשל ← 401). השער השני שואל "מותר לך את זה?" (נכשל ← 403).</p>
+<div class="row">
+  <div class="stat">מי שולח:</div><div class="btns who" id="users"></div>
+  <div class="stat">מה הוא מבקש:</div><div class="btns" id="acts"></div>
+</div>
+<div class="pipe">
+  <div class="stg" id="s1"><h3>1. הזדהות (AuthN)</h3><div id="c1"></div></div>
+  <div class="stg" id="s2"><h3>2. הרשאה (AuthZ)</h3><div id="c2"></div></div>
+  <div class="stg" id="s3"><h3>3. תוצאה</h3><div class="res" id="res"></div></div>
+</div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+const U={anon:{n:'אנונימי (בלי טוקן)'},expired:{n:'טוקן שפג תוקפו',sub:'dana',tenant:'A',role:'admin',exp:true},forged:{n:'טוקן עם חתימה מזויפת',sub:'mallory',tenant:'A',role:'admin',bad:true},
+ alice:{n:'אליס · viewer · tenant A',sub:'alice',tenant:'A',role:'viewer'},bob:{n:'בוב · admin · tenant A',sub:'bob',tenant:'A',role:'admin'},eve:{n:'איב · admin · tenant B',sub:'eve',tenant:'B',role:'admin'}};
+const A={read:{n:'GET /tenants/A/invoices',need:'viewer',ok:'200 OK'},del:{n:'DELETE /tenants/A/invoices/7',need:'admin',ok:'204'}};
+let u='alice',a='read';
+function btns(){$('users').innerHTML=Object.keys(U).map(k=>`<button data-u="${k}" class="${k===u?'on':''}">${U[k].n}</button>`).join('');
+ $('acts').innerHTML=Object.keys(A).map(k=>`<button data-a="${k}" class="${k===a?'on':''} ltr">${A[k].n}</button>`).join('');
+ document.querySelectorAll('[data-u]').forEach(b=>b.onclick=()=>{u=b.dataset.u;run()});
+ document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{a=b.dataset.a;run()})}
+const L=(ok,t)=>`<div class="chk">${ok===null?'⏸️':ok?'✅':'❌'} ${t}</div>`;
+function run(){btns();const x=U[u],act=A[a];['s1','s2','s3'].forEach(s=>$(s).className='stg');
+ let c1='',c2='',res,cls,note;
+ const has=u!=='anon',sig=has&&!x.bad,fresh=sig&&!x.exp;
+ c1+=L(has,'יש טוקן בכותרת Authorization');c1+=L(has?sig:null,'החתימה תקינה');c1+=L(sig?fresh:null,'לא פג תוקף (exp)');
+ if(!fresh){$('s1').classList.add('fail');$('s2').classList.add('skip');c2=L(null,'לא מגיעים לכאן');res='401';cls='bad';
+  note=!has?'אין זהות בכלל. ‏401 Unauthorized (השם מטעה: זו בעיית <b>הזדהות</b>, לא הרשאה). מוסיפים כותרת WWW-Authenticate.':x.bad?'מישהו שינה את הטוקן (למשל role=admin), והחתימה כבר לא תואמת. ‏401, ואין טעם להמשיך לבדוק הרשאות.':'הטוקן היה תקין, אבל פג תוקפו. ‏401, והלקוח משתמש ב־refresh token כדי לקבל טוקן חדש.'}
+ else{$('s1').classList.add('ok');const sameT=x.tenant==='A',roleOk=act.need==='viewer'||x.role==='admin';
+  c1+=`<div class="chk ltr" style="text-align:right">sub=${x.sub} · tenant=${x.tenant} · role=${x.role}</div>`;
+  c2+=L(sameT,'אותו tenant כמו המשאב');c2+=L(sameT?roleOk:null,`ה־role מספיק (נדרש: ${act.need})`);
+  if(sameT&&roleOk){$('s2').classList.add('ok');res=act.ok;cls='ok';note='גם מזוהה וגם מורשה. השירות מבצע את הפעולה.'}
+  else{$('s2').classList.add('fail');res='403';cls='bad';note=!sameT?'איב מזוהה היטב, אבל היא admin של tenant אחר. ‏<b>403 Forbidden</b>. זו בדיוק בדיקת ה־tenant isolation שאסור לשכוח במערכת multi-tenant. (יש מערכות שמחזירות 404, כדי לא לחשוף שהמשאב קיים.)':'אליס מזוהה, אבל viewer לא יכול למחוק. ‏403: אנחנו יודעים מי את, וזה לא מותר לך.'}}
+ $('c1').innerHTML=c1;$('c2').innerHTML=c2;$('res').innerHTML=`<span class="${cls}">${res}</span>`;$('s3').classList.add(cls==='ok'?'ok':'fail');$('note').innerHTML=note}
+run();
+</script></body></html>

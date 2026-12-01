@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GraphQL · over-fetching ו־N+1</title><link rel="stylesheet" href="viz.css">
+<style>pre.c{direction:ltr;text-align:left;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;margin:0;white-space:pre-wrap;max-height:220px;overflow:auto}
+.fl{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;direction:ltr}.sql{font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;direction:ltr;text-align:left;max-height:180px;overflow:auto}
+.sql div{border-bottom:1px solid var(--line)}</style></head><body>
+<h1>GraphQL: הלקוח בוחר את השדות</h1>
+<p class="sub">מסך במובייל צריך רק שם ותמונה של מוצר. ‏REST מחזיר את כל האובייקט (over-fetching). ב־GraphQL הלקוח מבקש בדיוק את השדות שהוא צריך.</p>
+<div class="row"><div class="stat">שדות שהמסך צריך:</div><div class="fl" id="fields"></div></div>
+<div class="grid">
+  <div class="row"><h2>REST: ‏<span class="ltr">GET /products/42</span></h2><pre class="c" id="rest"></pre><div class="stat" id="rs"></div></div>
+  <div class="row"><h2>GraphQL: שאילתה ותשובה</h2><pre class="c" id="gq"></pre><div class="stat" id="gs"></div></div>
+</div>
+<h1 style="margin-top:18px">בעיית N+1 בשרת ו־DataLoader</h1>
+<p class="sub">שאילתה אחת: רשימת הזמנות, ולכל הזמנה שם הלקוח. כל שדה <code>customer</code> נפתר ב־resolver נפרד. בלי DataLoader, כל resolver שולח שאילתה משלו ל־DB.</p>
+<div class="row">
+  <label class="sl">מספר הזמנות: <b id="nv"></b><input type="range" id="n" min="5" max="100" value="20"></label>
+  <div class="btns"><button id="dl">DataLoader: כבוי</button><button id="run">▶ הרצת השאילתה</button></div>
+  <div class="grid"><div><div class="big" id="qc">0</div><div class="stat">שאילתות ל־DB</div></div><div class="sql" id="sql"></div></div>
+  <div class="note" id="n2"></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const P={id:42,name:'Running Shoe',imageUrl:'https://cdn/x.jpg',price:349,currency:'ILS',description:'Lightweight running shoe with breathable mesh upper and responsive foam...',stock:128,warehouse:'TLV-2',supplier:{id:7,name:'Acme',contact:'ops@acme.io'},reviews:[{id:1,stars:5,text:'Great!'},{id:2,stars:4,text:'Comfy'}],createdAt:'2026-03-01T10:00:00Z',updatedAt:'2026-11-20T08:12:00Z'};
+const F=['name','imageUrl','price','stock','description','reviews'];let sel=new Set(['name','imageUrl']);
+function o(){$('fields').innerHTML=F.map(f=>`<label><input type="checkbox" data-f="${f}" ${sel.has(f)?'checked':''}> ${f}</label>`).join('');
+ document.querySelectorAll('[data-f]').forEach(c=>c.onchange=()=>{c.checked?sel.add(c.dataset.f):sel.delete(c.dataset.f);o()});
+ const rj=JSON.stringify(P,null,1);$('rest').textContent=rj;
+ const fs=[...sel];const q=`query {\n  product(id: 42) {\n${fs.map(f=>'    '+f+(f==='reviews'?' { stars text }':'')).join('\n')}\n  }\n}`;
+ const res={};fs.forEach(f=>res[f]=f==='reviews'?P.reviews.map(r=>({stars:r.stars,text:r.text})):P[f]);const gj=JSON.stringify({data:{product:res}},null,1);
+ $('gq').textContent=q+'\n\n'+gj;const rb=new Blob([JSON.stringify(P)]).size,gb=new Blob([JSON.stringify({data:{product:res}})]).size;
+ $('rs').textContent=`${rb} בייטים, כולל שדות שהמסך לא צריך`;$('gs').textContent=`${gb} בייטים (${Math.round(gb/rb*100)}% מה־REST). המחיר: POST לנקודת קצה אחת, ולכן אין cache רגיל של HTTP/CDN.`}
+let dl=false,tm=null;
+function runQ(){clearInterval(tm);const n=+$('n').value;const lines=['SELECT * FROM orders LIMIT '+n];
+ if(dl)lines.push(`SELECT * FROM customers WHERE id IN (${Array.from({length:Math.min(n,6)},(_,i)=>i+1).join(',')}${n>6?',…':''})`);else for(let i=1;i<=n;i++)lines.push(`SELECT * FROM customers WHERE id = ${i}`);
+ let k=0;$('sql').innerHTML='';$('qc').textContent='0';
+ tm=setInterval(()=>{if(k>=lines.length){clearInterval(tm);return}$('sql').insertAdjacentHTML('beforeend',`<div>${lines[k]}</div>`);k++;$('qc').textContent=k;$('sql').scrollTop=1e6},dl?400:60);
+ $('n2').innerHTML=dl?`<span class="ok">2 שאילתות במקום ${n+1}.</span> ‏DataLoader אוסף את כל ה־ids שהתבקשו באותו סבב (tick), ושולח שאילתת batch אחת. הוא גם שומר cache לכל בקשה.`:`<span class="bad">${n+1} שאילתות:</span> אחת לרשימה, ועוד ${n} ללקוחות. ב־100 הזמנות זה 101 round trips ל־DB. השאילתה הבאה של הלקוח יכולה לבקש שדה מקונן עמוק יותר, וזה רק מחמיר. לכן צריך גם מגבלת עומק ועלות לשאילתה.`}
+$('n').oninput=()=>{$('nv').textContent=$('n').value};$('nv').textContent=$('n').value;
+$('dl').onclick=()=>{dl=!dl;$('dl').classList.toggle('on',dl);$('dl').textContent='DataLoader: '+(dl?'פועל':'כבוי')};
+$('run').onclick=runQ;o();$('n2').textContent='לחצו "הרצה", ואז הפעילו את DataLoader והריצו שוב.';
+</script></body></html>

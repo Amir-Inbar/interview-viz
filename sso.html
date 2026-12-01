@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SSO · התחברות אחת לכמה מערכות</title><link rel="stylesheet" href="viz.css">
+</head><body>
+<h1>התחברות יחידה (SSO)</h1>
+<p class="sub">עובד נכנס ל־Jira ואחר כך ל־Slack. עם SSO הוא מקליד סיסמה פעם אחת בלבד, אצל ה־Identity Provider (IdP). כל אפליקציה (Service Provider) סומכת על האישור החתום שה־IdP מנפיק.</p>
+<div class="btns"><button data-s="sso" class="on">עם SSO</button><button data-s="no">בלי SSO</button><span style="flex:1"></span><button id="play">▶ הרצה</button><button id="stepb">צעד</button></div>
+<div class="row"><svg id="svg" viewBox="0 0 660 470"></svg></div>
+<div class="grid">
+  <div class="row"><h2>סיסמאות שהוקלדו</h2><div class="big" id="pw">0</div><div class="stat" id="pws"></div></div>
+  <div class="row"><h2>הסבר הצעד</h2><div id="note"></div></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const X={B:70,J:240,S:410,I:580},NM={B:'דפדפן',J:'Jira (SP)',S:'Slack (SP)',I:'IdP (Okta)'};
+const SC={sso:{lanes:['B','J','S','I'],intro:'שתי אפליקציות, ‏IdP אחד.',m:[
+ {f:'B',t:'J',l:'GET jira.company.com',n:'אין session ב־Jira.'},
+ {f:'J',t:'B',l:'302 → IdP (SAML AuthnRequest / OIDC)',n:'‏Jira לא מנהלת סיסמאות. היא מפנה ל־IdP.'},
+ {f:'B',t:'I',l:'login: password + MFA',pw:1,n:'הסיסמה מוקלדת <b>רק אצל ה־IdP</b>. שם גם ה־MFA, וגם מדיניות הסיסמאות.'},
+ {f:'I',t:'B',l:'signed assertion + IdP session cookie',n:'ה־IdP מחזיר אישור חתום (SAML assertion או ID token), ושומר אצל עצמו session.'},
+ {f:'B',t:'J',l:'POST assertion',n:'‏Jira מאמתת את החתימה עם המפתח הציבורי של ה־IdP, ופותחת session מקומי.'},
+ {f:'J',t:'B',l:'200 logged in ✓',n:'מחוברים ל־Jira.'},
+ {f:'B',t:'S',l:'GET slack.company.com',n:'עכשיו ל־Slack. אין לו session משלו.'},
+ {f:'S',t:'B',l:'302 → IdP',n:'גם Slack מפנה ל־IdP.'},
+ {f:'B',t:'I',l:'(IdP session cookie exists)',n:'ל־IdP כבר יש session מהכניסה ל־Jira. <b>לא צריך להקליד סיסמה שוב.</b>'},
+ {f:'I',t:'B',l:'signed assertion for Slack',n:'אישור חדש, שמיועד ל־Slack (‏audience אחר).'},
+ {f:'B',t:'S',l:'POST assertion → 200 ✓',n:'מחוברים גם ל־Slack, בלי סיסמה נוספת.'}]},
+ no:{lanes:['B','J','S'],intro:'כל אפליקציה מנהלת משתמשים בעצמה.',m:[
+ {f:'B',t:'J',l:'GET jira',n:'אין session.'},
+ {f:'B',t:'J',l:'login: jira password',pw:1,n:'סיסמה ראשונה, ש־Jira שומרת (hash) ב־DB שלה.'},
+ {f:'J',t:'B',l:'200 ✓',n:'מחוברים.'},
+ {f:'B',t:'S',l:'GET slack',n:'מערכת אחרת, משתמש אחר.'},
+ {f:'B',t:'S',l:'login: slack password',pw:1,n:'סיסמה שנייה. עם 20 אפליקציות יש 20 סיסמאות, אנשים ממחזרים אותן, וכשעובד עוזב צריך לסגור לו 20 חשבונות.'},
+ {f:'S',t:'B',l:'200 ✓',n:'הבעיה לא רק בנוחות: גם ניהול המשתמשים והאבטחה מפוזרים בכל המערכות.'}]}};
+let sc='sso',i=0,timer=null;
+function draw(){const s=SC[sc],ms=s.m.slice(0,i);let h='',pw=0;
+ s.lanes.forEach(k=>{h+=`<text x="${X[k]}" y="20" text-anchor="middle" font-weight="700" font-size="12.5">${NM[k]}</text><line x1="${X[k]}" y1="30" x2="${X[k]}" y2="465" stroke="var(--line)" stroke-dasharray="4 4"/>`});
+ ms.forEach((m,j)=>{const y=52+j*38,x1=X[m.f],x2=X[m.t];if(m.pw)pw++;const col=m.pw?'var(--warn)':'var(--acc)';
+  h+=`<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="${col}" stroke-width="2" marker-end="url(#a)"/><text x="${(x1+x2)/2}" y="${y-6}" text-anchor="middle" font-size="10.5" font-family="monospace">${m.pw?'🔑 ':''}${m.l}</text>`});
+ $('svg').innerHTML='<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--acc)"/></marker></defs>'+h;
+ $('pw').textContent=pw;$('pws').textContent=sc==='sso'?'סיסמה אחת, אצל ה־IdP בלבד':'סיסמה נפרדת לכל אפליקציה';
+ $('note').innerHTML=i===0?s.intro:s.m[i-1].n}
+function stepF(){if(i<SC[sc].m.length){i++;draw()}if(i>=SC[sc].m.length)stop()}
+function stop(){clearInterval(timer);timer=null;$('play').classList.remove('on')}
+function load(k){stop();sc=k;i=0;document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===k));draw()}
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>load(b.dataset.s));
+$('stepb').onclick=stepF;$('play').onclick=()=>{if(timer){stop();return}if(i>=SC[sc].m.length)load(sc);$('play').classList.add('on');timer=setInterval(stepF,1300)};
+load('sso');
+</script></body></html>
