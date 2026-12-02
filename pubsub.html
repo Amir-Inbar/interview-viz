@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pub/Sub מול Queue · fan-out, lag ותלויות</title><link rel="stylesheet" href="viz.css">
+<style>
+.top{direction:ltr;display:flex;gap:10px;align-items:stretch}
+.box{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg)}
+.box h3{margin:0 0 6px;font-size:12.5px;color:var(--muted);font-weight:600;text-align:center}
+.chips{display:flex;flex-wrap:wrap;gap:5px;justify-content:center}
+.chip{font:600 12px ui-monospace,Menlo,Consolas,monospace;padding:4px 8px;border-radius:5px;border:1px solid var(--line);background:var(--card)}
+.chip.gone{opacity:.35;text-decoration:line-through}.chip.badc{border-color:var(--bad);color:var(--bad)}.chip.okc{border-color:var(--ok);color:var(--ok)}.chip.warnc{border-color:var(--warn);color:var(--warn)}
+.subs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;direction:ltr;margin-top:10px}
+.sb{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);min-height:96px}
+.sb.badb{border-color:var(--bad)}.sb.warnb{border-color:var(--warn)}.sb.okb{border-color:var(--ok)}.sb.idle{opacity:.55}
+.sb b{display:block;font-size:12.5px;text-align:center;margin-bottom:4px}
+.sb .st{font-size:11.5px;text-align:center;color:var(--muted);margin-top:4px;direction:rtl}
+.pub{min-width:120px;text-align:center}
+</style></head><body>
+<h1>Pub/Sub מול Queue</h1>
+<p class="sub">בתור, כל הודעה מגיעה לצרכן אחד. ב־Pub/Sub, כל מנוי מקבל עותק. ומה קורה כשיש תלות בין המנויים?</p>
+<div class="btns">
+  <button data-s="queue" class="on">Queue: חלוקת עבודה</button><button data-s="fanout">Pub/Sub: fan-out</button>
+  <button data-s="lag">מנוי איטי (lag)</button><button data-s="redis">Redis מול Kafka</button>
+  <button data-s="wrong">תלות: fan-out שגוי</button><button data-s="chain">תלות: שרשרת אירועים</button>
+  <span style="flex:1"></span><button id="play">▶ הרצה</button><button id="stepb">צעד</button>
+</div>
+<div class="row">
+  <div class="top">
+    <div class="box pub"><h3 id="pubh">Publisher</h3><div id="pub" class="stat"></div></div>
+    <div class="box" style="flex:1"><h3 id="logh">Topic</h3><div class="chips" id="log"></div></div>
+  </div>
+  <div class="subs" id="subs"></div>
+</div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+const clone=o=>JSON.parse(JSON.stringify(o));
+function rec(init){const st=clone(init),out=[];return{st,out,snap:n=>out.push({...clone(st),n})}}
+const sub=(name,extra={})=>({name,got:[],st:'',cls:'',...extra});
+function queue(){const r=rec({pubh:'Producer',logh:'Queue (SQS)',pub:'',log:['m1','m2','m3','m4','m5','m6'],subs:[sub('worker 1'),sub('worker 2'),sub('worker 3')]}),s=r.st;
+ r.snap('תור עם 6 הודעות ו־3 workers. כל הודעה תגיע ל־worker אחד בלבד.');
+ const ms=['m1','m2','m3','m4','m5','m6'];
+ ms.forEach((m,k)=>{s.log.shift();const w=s.subs[k%3];w.got.push(m);w.st=`מעבד ${m}`;r.snap(`${m} נשלפה על ידי ${w.name}. אף worker אחר לא יראה אותה`)});
+ s.subs.forEach(w=>w.st='2 הודעות');r.snap('');
+ return{out:r.out,end:'<span class="ok">חלוקת עבודה.</span> כל הודעה עובדה פעם אחת. כדי לעבד מהר יותר, מוסיפים workers.'}}
+function fanout(){const r=rec({pubh:'Order Service',logh:'Topic: orders (Kafka)',pub:'',log:[],subs:[sub('email'),sub('inventory'),sub('analytics')]}),s=r.st;
+ r.snap('שלוש קבוצות מנויות לאותו topic. כל קבוצה תקבל עותק של כל אירוע.');
+ for(const e of['O1','O2','O3']){s.log.push(e);s.pub=`publish ${e}`;r.snap(`${e} פורסם פעם אחת`);
+  s.subs.forEach(g=>{g.got.push(e);g.st=`offset ${g.got.length}`});r.snap(`כל אחת מהקבוצות קיבלה עותק של ${e}`)}
+ s.subs.push(sub('loyalty',{st:'קבוצה חדשה',cls:'okb'}));s.pub='';r.snap('מוסיפים מנוי חדש (loyalty), בלי לשנות שורה בשירות ההזמנות');
+ s.subs[3].got=['O1','O2','O3'];s.subs[3].st='קרא מההתחלה (replay)';r.snap('ב־Kafka הקבוצה החדשה יכולה לקרוא מהתחלה, כי ההודעות נשמרות');
+ return{out:r.out,end:'<span class="ok">fan-out.</span> ה־publisher לא יודע מי מאזין. בתוך כל קבוצה ההודעות מתחלקות בין הצרכנים, כמו בתור.'}}
+function lag(){const r=rec({pubh:'Producer',logh:'Topic (retention = 4 messages)',pub:'',log:[],subs:[sub('email'),sub('analytics')]}),s=r.st;
+ r.snap('‏analytics איטי: קורא הודעה אחת כל 3 פרסומים. כל קבוצה מתקדמת בקצב שלה, אז email לא מחכה לו.');
+ let next=1,alerted=false;
+ for(let k=1;k<=7;k++){const e='E'+k;s.log.push(e);
+  const live=s.log.filter(x=>!x.startsWith('~'));
+  if(live.length>4){const idx=s.log.indexOf(live[0]);s.log[idx]='~'+live[0]}
+  s.subs[0].got.push(e);s.subs[0].st='lag 0';
+  let msg=`${e} פורסם. email מעודכן, ו־analytics מפגר`;
+  if(k%3===0){const want='E'+next;
+   if(s.log.includes('~'+want)){s.subs[1].got.push('✗'+want);s.subs[1].cls='badb';msg=`🚨 analytics הגיע ל־${want}, אבל היא כבר נמחקה בגלל ה־retention`;alerted=true}
+   else{s.subs[1].got.push(want);msg=`${e} פורסם. analytics קרא את ${want}`}
+   next++}
+  s.subs[1].st=`lag ${k-(next-1)}`;if(!alerted&&k-(next-1)>=3)s.subs[1].cls='warnb';
+  r.snap(msg)}
+ return{out:r.out,end:'<span class="bad">analytics פספס הודעה.</span> מתריעים על consumer lag הרבה לפני שהוא מגיע ל־retention, ומוסיפים צרכנים לקבוצה (עד מספר ה־partitions).'}}
+function redis(){const r=rec({pubh:'Publisher',logh:'Redis Pub/Sub  ·  Kafka',pub:'',log:[],subs:[sub('Redis subscriber'),sub('Kafka group')]}),s=r.st;
+ r.snap('אותו מנוי בשתי מערכות. באמצע הוא עושה restart.');
+ s.log.push('A');s.subs.forEach(g=>g.got.push('A'));r.snap('A פורסם, ושניהם קיבלו');
+ s.subs.forEach(g=>{g.cls='idle';g.st='⏻ restart'});r.snap('המנוי עושה restart (deploy)');
+ s.log.push('B','C');r.snap('B ו־C פורסמו בזמן שהמנוי למטה');
+ s.subs.forEach(g=>{g.cls='';g.st='חזר'});r.snap('המנוי חזר');
+ s.subs[0].got.push('✗B','✗C');s.subs[0].cls='badb';s.subs[0].st='B ו־C אבדו, בלי שגיאה';
+ s.subs[1].got.push('B','C');s.subs[1].cls='okb';s.subs[1].st='המשיך מה־offset השמור';r.snap('');
+ return{out:r.out,end:'<span class="warn">Redis Pub/Sub הוא at-most-once.</span> מתאים להתראות חיות ול־invalidation של cache, לא לאירועים עסקיים. ‏Kafka שומר את ההודעות, והמנוי ממשיך מהמקום שבו עצר.'}}
+function wrong(){const r=rec({pubh:'Order Service',logh:'Topic: orders',pub:'',log:[],subs:[sub('payment'),sub('inventory'),sub('email')]}),s=r.st;
+ r.snap('כל השירותים מאזינים ל־OrderPlaced ופועלים במקביל.');
+ s.log.push('OrderPlaced #9');s.pub='publish';r.snap('הלקוח לחץ על "קנה"');
+ s.subs.forEach(g=>g.got.push('#9'));r.snap('שלושתם קיבלו את האירוע באותו זמן');
+ s.subs[0].st='✗ כרטיס נדחה';s.subs[0].cls='badb';
+ s.subs[1].st='✓ הוריד מלאי';s.subs[1].cls='okb';
+ s.subs[2].st='✓ שלח "ההזמנה אושרה"';s.subs[2].cls='okb';r.snap('התשלום נכשל, אבל המלאי כבר ירד והמייל כבר נשלח');
+ return{out:r.out,end:'<span class="bad">מצב לא עקבי.</span> ‏OrderPlaced הוא "לקוח לחץ", לא "הזמנה אושרה". תור מסודר לא יעזור כאן: סדר שליפה לא גורם לשלב הבא לחכות להצלחה.'}}
+function chain(){const r=rec({pubh:'Services',logh:'Events',pub:'',log:[],subs:[sub('payment'),sub('inventory'),sub('email'),sub('order')]}),s=r.st;
+ r.snap('כל שלב מפרסם את התוצאה שלו, וכל מנוי מאזין רק לעובדה שמעניינת אותו.');
+ s.log.push('OrderPlaced #9');r.snap('OrderPlaced: רק payment מאזין לאירוע הזה');
+ s.subs[0].got.push('#9');s.subs[0].st='מחייב…';r.snap('payment מנסה לחייב');
+ s.subs[0].st='✗ כרטיס נדחה';s.subs[0].cls='badb';s.log.push('PaymentFailed #9');r.snap('payment מפרסם PaymentFailed');
+ s.subs[2].got.push('#9');s.subs[2].st='✓ "התשלום נכשל"';s.subs[2].cls='okb';
+ s.subs[3].got.push('#9');s.subs[3].st='✓ Cancelled';s.subs[3].cls='okb';
+ s.subs[1].st='לא נגע במלאי';r.snap('email ו־order מאזינים ל־PaymentFailed. ‏inventory מאזין רק ל־PaymentSucceeded, אז לא קרה כלום');
+ return{out:r.out,end:'<span class="ok">עקבי.</span> עדיין Pub/Sub, אבל כל מנוי מגיב לעובדה הנכונה. לתהליך ארוך עם פעולות מתקנות (שחרור מלאי ששוריין) משתמשים במתזמר, כמו Temporal.'}}
+const SC={queue,fanout,lag,redis,wrong,chain};
+let sc='queue',data=null,i=0,timer=null;
+function chip(m){if(m.startsWith('~'))return`<span class="chip gone">${m.slice(1)}</span>`;if(m.startsWith('✗'))return`<span class="chip badc">${m}</span>`;return`<span class="chip">${m}</span>`}
+function draw(){const f=data.out[i],done=i>=data.out.length-1;
+ $('pubh').textContent=f.pubh;$('logh').textContent=f.logh;$('pub').textContent=f.pub||'—';
+ $('log').innerHTML=f.log.map(chip).join('')||'<span class="stat">ריק</span>';
+ $('subs').innerHTML=f.subs.map(g=>`<div class="sb ${g.cls}"><b>${g.name}</b><div class="chips">${g.got.map(chip).join('')||'<span class="stat">—</span>'}</div><div class="st">${g.st}</div></div>`).join('');
+ $('note').innerHTML=done?data.end:f.n}
+function stepF(){if(i>=data.out.length-1){stop();return}i++;draw();if(i>=data.out.length-1)stop()}
+function stop(){clearInterval(timer);timer=null;$('play').classList.remove('on')}
+function load(k){stop();sc=k;data=SC[k]();i=0;document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===k));draw()}
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>load(b.dataset.s));
+$('stepb').onclick=stepF;$('play').onclick=()=>{if(timer){stop();return}if(i>=data.out.length-1)load(sc);$('play').classList.add('on');timer=setInterval(stepF,1100)};
+load('queue');
+</script></body></html>
