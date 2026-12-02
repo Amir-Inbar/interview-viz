@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Delivery Semantics · קריסה בין עיבוד לאישור</title><link rel="stylesheet" href="viz.css">
+</head><body>
+<h1>Delivery Semantics: מה קורה כשהצרכן קורס?</h1>
+<p class="sub">הצרכן עושה שני דברים: מעבד את ההודעה, ומאשר אותה (commit / ack). הסדר ביניהם קובע את ההבטחה. בכל תרחיש הצרכן קורס בדיוק ביניהם.</p>
+<div class="btns">
+  <button data-s="amo" class="on">At-most-once</button><button data-s="alo">At-least-once</button>
+  <button data-s="eo">Effectively-once (idempotency)</button><button data-s="eos">Kafka transactions</button>
+  <span style="flex:1"></span><button id="play">▶ הרצה</button><button id="stepb">צעד</button>
+</div>
+<div class="row"><svg id="svg" viewBox="0 0 640 400"></svg></div>
+<div class="grid">
+  <div class="row"><h2>כמה פעמים הודעה #7 השפיעה בפועל</h2><div class="big" id="eff">0</div></div>
+  <div class="row"><h2>Offset שמור אצל ה־broker</h2><div class="big ltr" id="off" style="text-align:right">7</div><div class="stat">ממנו הצרכן ימשיך אחרי קריסה</div></div>
+</div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+const X={B:90,C:330,E:560},NM={B:'Broker',C:'Consumer',E:'DB / תוצאה'};
+const SC={
+ amo:{intro:'קודם מאשרים, אחר כך מעבדים. מהיר וזול, אבל קריסה באמצע מאבדת את ההודעה.',m:[
+  {f:'B',t:'C',l:'deliver #7'},
+  {f:'C',t:'B',l:'commit offset 8',off:8,n:'אישרנו לפני שעיבדנו'},
+  {crash:1,n:'💥 הצרכן קרס לפני העיבוד'},
+  {f:'C',t:'B',l:'restart: fetch from offset 8'},
+  {f:'B',t:'C',l:'deliver #8',n:'#7 לא תגיע יותר אף פעם'}],
+  end:'<span class="bad">הודעה #7 אבדה.</span> מתאים רק כשאובדן זול, למשל metrics ב־StatsD או Redis Pub/Sub.'},
+ alo:{intro:'קודם מעבדים, אחר כך מאשרים. שום דבר לא אובד, אבל קריסה באמצע גורמת לעיבוד כפול.',m:[
+  {f:'B',t:'C',l:'deliver #7'},
+  {f:'C',t:'E',l:'apply #7 (send email)',eff:1},
+  {crash:1,n:'💥 הצרכן קרס אחרי העיבוד ולפני ה־commit'},
+  {f:'C',t:'B',l:'restart: fetch from offset 7'},
+  {f:'B',t:'C',l:'deliver #7 (again)'},
+  {f:'C',t:'E',l:'apply #7 (send email again)',eff:1},
+  {f:'C',t:'B',l:'commit offset 8',off:8}],
+  end:'<span class="warn">הודעה #7 עובדה פעמיים.</span> זו ברירת המחדל ב־SQS, ‏RabbitMQ עם ack ידני, ‏Kafka עם commit אחרי עיבוד, ו־webhooks.'},
+ eo:{intro:'at-least-once ועוד צרכן idempotent: רושמים את מזהה ההודעה באותה טרנזקציה עם התוצאה.',m:[
+  {f:'B',t:'C',l:'deliver #7'},
+  {f:'C',t:'E',l:'BEGIN; INSERT processed(7); apply; COMMIT',eff:1},
+  {crash:1,n:'💥 הצרכן קרס לפני ה־commit ל־broker'},
+  {f:'C',t:'B',l:'restart: fetch from offset 7'},
+  {f:'B',t:'C',l:'deliver #7 (again)'},
+  {f:'C',t:'E',l:'INSERT processed(7) → unique violation',warn:1,n:'המזהה כבר קיים, ולכן מדלגים'},
+  {f:'C',t:'B',l:'commit offset 8',off:8}],
+  end:'<span class="ok">השפעה אחת.</span> ההודעה נמסרה פעמיים, אבל עובדה פעם אחת. ככה עובדים תשלומים (idempotency key אצל הספק) ו־webhooks (טבלת event_id ייחודית).'},
+ eos:{intro:'כשגם הקלט וגם הפלט ב־Kafka: הכתיבה וה־offset נכנסים לאותה טרנזקציה.',m:[
+  {f:'B',t:'C',l:'deliver #7 (topic: orders)'},
+  {f:'C',t:'E',l:'beginTransaction; send out#7 (topic: totals)',n:'הפלט נכתב, אבל עדיין לא גלוי'},
+  {f:'C',t:'B',l:'sendOffsetsToTransaction(8)'},
+  {crash:1,n:'💥 קריסה לפני commitTransaction: הטרנזקציה בוטלה, הפלט וה־offset לא נשמרו'},
+  {f:'C',t:'B',l:'restart: fetch from offset 7'},
+  {f:'B',t:'C',l:'deliver #7 (again)'},
+  {f:'C',t:'E',l:'beginTransaction; send out#7'},
+  {f:'C',t:'B',l:'sendOffsetsToTransaction(8); commitTransaction',off:8,eff:1,n:'הפלט וה־offset נשמרו יחד'}],
+  end:'<span class="ok">השפעה אחת.</span> צרכנים עם read_committed לא ראו את הפלט שבוטל. עובד רק בתוך Kafka: קריאה ל־API חיצוני מחזירה אותך ל־idempotency.'}};
+let sc='amo',i=0,timer=null,eff=0,off=7;
+function draw(){const s=SC[sc],ms=s.m.slice(0,i);let h='';
+ for(const k in X)h+=`<text x="${X[k]}" y="20" text-anchor="middle" font-weight="700">${NM[k]}</text><line x1="${X[k]}" y1="30" x2="${X[k]}" y2="395" stroke="var(--line)" stroke-dasharray="4 4"/>`;
+ ms.forEach((m,j)=>{const y=55+j*42;
+  if(m.crash){h+=`<rect x="20" y="${y-16}" width="600" height="26" rx="5" fill="var(--bad)" opacity=".15"/><text x="${X.C}" y="${y+2}" text-anchor="middle" font-weight="700" style="fill:var(--bad)">CRASH 💥</text>`;return}
+  const x1=X[m.f],x2=X[m.t],col=m.warn?'var(--warn)':'var(--acc)';
+  h+=`<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="${col}" stroke-width="2" marker-end="url(#a)"/>`;
+  h+=`<text x="${(x1+x2)/2}" y="${y-6}" text-anchor="middle" font-size="11.5">${m.l}</text>`});
+ $('svg').innerHTML='<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--acc)"/></marker></defs>'+h;
+ const done=i>=s.m.length;
+ $('eff').innerHTML=eff===0?(done?'<span class="bad">0 · אבדה</span>':'0'):eff>1?`<span class="warn">${eff} · כפילות</span>`:`<span class="ok">${eff}</span>`;
+ $('off').textContent=off;
+ const last=ms[ms.length-1];$('note').innerHTML=i===0?s.intro:done?s.end:(last.n||last.l)}
+function stepF(){const s=SC[sc];if(i>=s.m.length){stop();return}const m=s.m[i];if(m.eff)eff+=m.eff;if(m.off)off=m.off;i++;draw();if(i>=s.m.length)stop()}
+function stop(){clearInterval(timer);timer=null;$('play').classList.remove('on')}
+function load(k){stop();sc=k;i=0;eff=0;off=7;document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===k));draw()}
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>load(b.dataset.s));
+$('stepb').onclick=stepF;$('play').onclick=()=>{if(timer){stop();return}if(i>=SC[sc].m.length)load(sc);$('play').classList.add('on');timer=setInterval(stepF,1200)};
+load('amo');
+</script></body></html>

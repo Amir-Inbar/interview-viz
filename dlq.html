@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dead Letter Queue · הודעה רעה לא חוסמת את התור</title><link rel="stylesheet" href="viz.css">
+<style>
+.flow{display:grid;grid-template-columns:1.3fr 1fr 1.3fr;gap:10px;direction:ltr}
+.box{border:1px solid var(--line);border-radius:8px;padding:8px;min-height:92px;background:var(--bg)}
+.box h3{margin:0 0 6px;font-size:12.5px;color:var(--muted);font-weight:600;text-align:center}
+.chips{display:flex;flex-wrap:wrap;gap:5px;justify-content:center}
+.chip{font:600 12px ui-monospace,Menlo,Consolas,monospace;padding:4px 8px;border-radius:5px;border:1px solid var(--line);background:var(--card)}
+.chip.p{border-color:var(--bad);color:var(--bad)}.chip.t{border-color:var(--warn);color:var(--warn)}.chip.okc{border-color:var(--ok);color:var(--ok)}
+.cons{text-align:center;font-size:13px}.cons .chip{display:inline-block;margin:6px 0}
+.st-fail{color:var(--bad);font-weight:700}.st-ok{color:var(--ok);font-weight:700}.st-pause{color:var(--warn);font-weight:700}
+.arrow{text-align:center;color:var(--muted);font-size:12px;direction:ltr}
+.dlqbox{border-color:var(--bad)}
+.dl{font:12px ui-monospace,Menlo,Consolas,monospace;direction:ltr;text-align:left;padding:2px 0;border-bottom:1px solid var(--line)}
+</style></head><body>
+<h1>Dead Letter Queue: הודעה רעה לא חוסמת את כולם</h1>
+<p class="sub">תור ראשי, צרכן, והודעות מסוגים שונים: תקינות, ‏poison שמפילה את הצרכן, שגיאה קבועה (400) ושגיאה זמנית (503). מה קורה עם DLQ ובלעדיו?</p>
+<div class="btns">
+  <button data-s="nodlq" class="on">Poison בלי DLQ</button><button data-s="dlq">Poison עם DLQ</button>
+  <button data-s="mixed">קבועה מול זמנית</button><button data-s="flood">DLQ מוצף + redrive</button>
+  <span style="flex:1"></span><button id="play">▶ הרצה</button><button id="stepb">צעד</button>
+</div>
+<div class="row">
+  <div class="flow">
+    <div class="box"><h3>Main queue</h3><div class="chips" id="q"></div></div>
+    <div class="box cons"><h3>Consumer</h3><div id="c"></div></div>
+    <div class="box"><h3>Done</h3><div class="chips" id="done"></div></div>
+  </div>
+  <div class="flow" style="margin-top:10px">
+    <div class="box"><h3>Retry wait (backoff)</h3><div class="chips" id="w"></div></div>
+    <div class="box dlqbox" style="grid-column:span 2"><h3>DLQ · payload + reason + attempts</h3><div id="dlq"></div></div>
+  </div>
+</div>
+<div class="grid">
+  <div class="row"><h2>הודעות ב־DLQ</h2><div class="big" id="cnt">0</div></div>
+  <div class="row"><h2>התראה</h2><div class="big" id="alert">—</div></div>
+</div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+const clone=o=>JSON.parse(JSON.stringify(o));
+function recorder(init){const st=clone(init),out=[];return{st,out,snap:n=>out.push({...clone(st),n})}}
+const base=q=>({q,c:null,done:[],w:[],dlq:[],alert:''});
+function nodlq(){const r=recorder(base(['P☠','A','B','C'])),s=r.st;
+ r.snap('בלי DLQ: הודעה P מפילה את הצרכן בכל פעם שהוא מנסה לעבד אותה.');
+ for(let a=1;a<=3;a++){s.q.shift();s.c={m:'P☠',st:'run',a};r.snap(`הצרכן לוקח את P (ניסיון ${a})`);
+  s.c.st='fail';r.snap('💥 הצרכן קרס. P לא אושרה, ולכן חוזרת לראש התור');
+  s.c=null;s.q.unshift('P☠');r.snap(a<3?'P שוב ראשונה בתור. A, B ו־C מחכות':'וחוזר חלילה, לנצח')}
+ return{out:r.out,end:'<span class="bad">התור תקוע.</span> הודעה אחת חוסמת את כל מי שאחריה (head-of-line blocking). ב־Kafka זה partition שלם שעומד.'}}
+function dlq(){const r=recorder(base(['P☠','A','B','C'])),s=r.st;
+ r.snap('עם DLQ ו־maxReceiveCount = 3: אחרי 3 כישלונות ההודעה יוצאת מהתור הראשי.');
+ for(let a=1;a<=3;a++){s.q.shift();s.c={m:'P☠',st:'run',a};r.snap(`הצרכן לוקח את P (ניסיון ${a})`);
+  s.c.st='fail';r.snap('💥 הצרכן קרס');s.c=null;
+  if(a<3){s.q.unshift('P☠');r.snap(`P חוזרת לתור (${a}/3)`)}
+  else{s.dlq.push({m:'P☠',r:'poison · OOM · attempts=3 · trace=ab12'});r.snap('3/3: ‏P עוברת ל־DLQ, יחד עם הסיבה, מספר הניסיונות וה־trace ID')}}
+ for(const m of['A','B','C']){s.q.shift();s.c={m,st:'run',a:1};r.snap(`הצרכן מעבד את ${m}`);s.c={m,st:'ok',a:1};r.snap(`${m} הצליחה`);s.c=null;s.done.push(m)}
+ r.snap('');
+ return{out:r.out,end:'<span class="ok">התור ממשיך לזרום.</span> ‏P מחכה ב־DLQ לבן אדם שיבין למה היא נופלת, בלי לחסום אף אחד.'}}
+function mixed(){const r=recorder(base(['503','400','A'])),s=r.st;
+ r.snap('שגיאה זמנית מקבלת retry. שגיאה קבועה הולכת ישר ל־DLQ, בלי לבזבז ניסיונות.');
+ s.q.shift();s.c={m:'503',st:'run',a:1};r.snap('מעבד הודעה שהספק מחזיר עליה 503');
+ s.c.st='fail';r.snap('503 היא שגיאה זמנית');s.c=null;s.w.push('503');r.snap('ממתינה בצד עם backoff. הצרכן פנוי להודעה הבאה');
+ s.q.shift();s.c={m:'400',st:'run',a:1};r.snap('מעבד הודעה עם כתובת ריקה');
+ s.c.st='fail';r.snap('400 היא שגיאה קבועה: ניסיון חוזר לא ישנה כלום');
+ s.c=null;s.dlq.push({m:'400',r:'permanent · HTTP 400 · "address required" · attempts=1'});r.snap('ישר ל־DLQ אחרי ניסיון אחד');
+ s.q.shift();s.c={m:'A',st:'ok',a:1};r.snap('A הצליחה');s.c=null;s.done.push('A');
+ s.w=[];s.q.push('503');r.snap('ה־backoff הסתיים: 503 חוזרת לתור');
+ s.q.shift();s.c={m:'503',st:'ok',a:2};r.snap('הספק התאושש: הצליחה בניסיון 2');s.c=null;s.done.push('503');r.snap('');
+ return{out:r.out,end:'<span class="ok">כל אחת במקום הנכון.</span> הזמנית הצליחה אחרי retry, והקבועה מחכה לתיקון נתונים ואז ל־redrive.'}}
+function flood(){const ms=['o1','o2','o3','o4','o5','o6'];const r=recorder(base(ms.slice())),s=r.st;
+ r.snap('ספק המשלוחים נפל. כל ההודעות נכשלות, לא בגלל שהן רעות.');
+ for(const m of['o1','o2','o3']){s.q.shift();s.c={m,st:'fail',a:5};r.snap(`${m} נכשלה (5/5 ניסיונות)`);s.c=null;s.dlq.push({m,r:'attempts_exhausted · HTTP 503'});
+  if(s.dlq.length===3){s.alert='rate';r.snap('🚨 קצב הכניסה ל־DLQ קפץ: זו תקלה מערכתית, לא poison')}else r.snap(`${m} ב־DLQ`)}
+ s.c={m:'—',st:'pause',a:0};r.snap('circuit breaker נפתח: הצרכן מושהה. o4–o6 מחכות בתור הראשי במקום להציף את ה־DLQ');
+ s.alert='ok';r.snap('הספק חזר. הצרכן ממשיך');
+ for(const m of['o4','o5','o6']){s.q.shift();s.c={m,st:'ok',a:1};r.snap(`${m} הצליחה`);s.c=null;s.done.push(m)}
+ s.q=s.dlq.map(d=>d.m);s.dlq=[];r.snap('redrive: ההודעות מה־DLQ חוזרות לתור הראשי');
+ for(const m of['o1','o2','o3']){s.q.shift();s.c={m,st:'ok',a:6};r.snap(`${m} הצליחה. הצרכן idempotent, אז גם עיבוד חלקי קודם לא יגרום לכפילות`);s.c=null;s.done.push(m)}
+ r.snap('');
+ return{out:r.out,end:'<span class="ok">שום דבר לא אבד.</span> מתריעים על קצב וגיל ב־DLQ, עוצרים את הצרכן בתקלה מערכתית, ואחרי התיקון עושים redrive.'}}
+const SC={nodlq,dlq,mixed,flood};
+let sc='nodlq',data=null,i=0,timer=null;
+const cls=m=>m.includes('☠')||m==='400'?'p':m==='503'?'t':'';
+const chip=(m,extra='')=>`<span class="chip ${cls(m)} ${extra}">${m}</span>`;
+function draw(){const done=i>=data.out.length-1,f=data.out[i];
+ $('q').innerHTML=f.q.map(m=>chip(m)).join('')||'<span class="stat">ריק</span>';
+ $('w').innerHTML=f.w.map(m=>chip(m)).join('')||'<span class="stat">—</span>';
+ $('done').innerHTML=f.done.map(m=>chip(m,'okc')).join('')||'<span class="stat">—</span>';
+ const c=f.c;$('c').innerHTML=!c?'<div class="stat" style="margin-top:14px">ממתין</div>':c.st==='pause'?'<div class="st-pause" style="margin-top:14px">⏸ מושהה</div>':
+  `${chip(c.m)}<div class="${c.st==='fail'?'st-fail':c.st==='ok'?'st-ok':'stat'}">${c.st==='fail'?'✗ נכשל':c.st==='ok'?'✓ הצליח':'מעבד…'}</div><div class="stat">attempt ${c.a}</div>`;
+ $('dlq').innerHTML=f.dlq.map(d=>`<div class="dl">${d.m} · ${d.r}</div>`).join('')||'<div class="stat" style="text-align:center">ריק</div>';
+ $('cnt').innerHTML=f.dlq.length?`<span class="bad">${f.dlq.length}</span>`:'0';
+ $('alert').innerHTML=f.alert==='rate'?'<span class="bad">🚨 קצב DLQ</span>':f.alert==='ok'?'<span class="ok">נסגרה</span>':'—';
+ $('note').innerHTML=done?data.end:f.n}
+function stepF(){if(i>=data.out.length-1){stop();return}i++;draw();if(i>=data.out.length-1)stop()}
+function stop(){clearInterval(timer);timer=null;$('play').classList.remove('on')}
+function load(k){stop();sc=k;data=SC[k]();i=0;document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===k));draw()}
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>load(b.dataset.s));
+$('stepb').onclick=stepF;$('play').onclick=()=>{if(timer){stop();return}if(i>=data.out.length-1)load(sc);$('play').classList.add('on');timer=setInterval(stepF,1000)};
+load('nodlq');
+</script></body></html>
