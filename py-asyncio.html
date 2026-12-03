@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>asyncio · Event loop</title><link rel="stylesheet" href="viz.css">
+</head><body>
+<h1>asyncio: מה קורה על ה־event loop</h1>
+<p class="sub">שלוש משימות על thread אחד. כחול = רץ על ה־loop (רק אחת בכל רגע). פסים = <code>await</code> לרשת, וה־loop פנוי. אדום = קוד חוסם שתופס את ה־loop. אפור = מוכן לרוץ, ומחכה שה־loop יתפנה.</p>
+<div class="btns">
+  <button data-s="seq" class="on">await אחד אחרי השני</button><button data-s="gather">gather</button>
+  <button data-s="block">time.sleep בתוך async</button><button data-s="thread">to_thread</button>
+  <span style="flex:1"></span><button id="play">▶ הרצה</button>
+</div>
+<div class="row"><svg id="svg" viewBox="0 0 640 230"></svg></div>
+<div class="grid">
+  <div class="row"><h2>זמן כולל</h2><div class="big" id="total">—</div></div>
+  <div class="row"><h2>הקוד</h2><div class="stat ltr" id="code" style="white-space:pre;text-align:left;font-family:ui-monospace,monospace"></div></div>
+</div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+const job=(io,mode)=>[['cpu',1],[mode||'io',io],['cpu',1]];
+const SC={
+ seq:{tasks:[job(6),job(6),job(6)],sequential:true,code:'for u in urls:\n    await fetch(u)',note:'await אחרי await: כל משימה מתחילה רק אחרי שהקודמת סיימה. ה־loop עומד בטל בזמן ההמתנות.'},
+ gather:{tasks:[job(6),job(6),job(6)],code:'await asyncio.gather(\n    fetch(a), fetch(b), fetch(c))',note:'gather: ההמתנות לרשת חופפות. ה־loop מריץ משימה אחרת בכל פעם שמישהי עושה await.'},
+ block:{tasks:[job(6),[['block',6],['cpu',1]],job(6)],code:'async def fetch_b():\n    time.sleep(6)   # חוסם!',note:'משימה B קוראת ל־time.sleep. אין await, אז ה־loop תפוס, ו־A ו־C לא יכולות להמשיך אפילו כשהתשובה שלהן כבר הגיעה.'},
+ thread:{tasks:[job(6),[['io',6],['cpu',1]],job(6)],code:'await asyncio.to_thread(\n    blocking_call)',note:'to_thread: הקריאה החוסמת רצה ב־thread נפרד, וה־loop מקבל משהו שאפשר לעשות לו await. חזרנו לזמן של gather.'}};
+function simulate(s){const n=s.tasks.length,segs=s.tasks.map(()=>[]),step=s.tasks.map(()=>0),readyAt=s.tasks.map((_,i)=>s.sequential?Infinity:0);if(s.sequential)readyAt[0]=0;
+ let loopFree=0,done=0,end=0,guard=0;const finished=[];
+ while(done<n&&guard++<500){let pick=-1,best=Infinity;for(let i=0;i<n;i++){if(step[i]<s.tasks[i].length&&readyAt[i]<best){best=readyAt[i];pick=i}}
+  if(pick<0)break;const[kind,d]=s.tasks[pick][step[pick]];const onLoop=kind==='cpu'||kind==='block';
+  const start=onLoop?Math.max(best,loopFree):best;if(start>best)segs[pick].push([best,start-best,'wait']);
+  if(kind==='cpu'||kind==='block'){segs[pick].push([start,d,kind==='cpu'?'run':'block']);loopFree=start+d;readyAt[pick]=start+d}
+  else{segs[pick].push([start,d,'io']);readyAt[pick]=start+d}
+  step[pick]++;if(step[pick]===s.tasks[pick].length){done++;end=Math.max(end,readyAt[pick]);if(s.sequential&&pick+1<n)readyAt[pick+1]=readyAt[pick]}}
+ return{segs,total:Math.max(end,loopFree)}}
+let sc='seq',sim=null,t=0,timer=null;
+const X0=90,W=530;const COL={run:'var(--acc)',io:'url(#hatch)',block:'var(--bad)',wait:'var(--line)'};
+function draw(){const scale=W/26;let h='<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="var(--card)"/><line x1="0" y1="0" x2="0" y2="6" stroke="var(--warn)" stroke-width="3"/></pattern></defs>';
+ ['A','B','C'].forEach((nm,k)=>{const y=20+k*56;h+=`<text x="80" y="${y+20}" text-anchor="end" font-size="12">task ${nm}</text><rect x="${X0}" y="${y}" width="${W}" height="32" fill="none" stroke="var(--line)"/>`;
+  sim.segs[k].forEach(([a,d,kind])=>{if(a>=t)return;h+=`<rect x="${X0+a*scale}" y="${y}" width="${Math.min(d,t-a)*scale}" height="32" fill="${COL[kind]}" ${kind==='wait'?'opacity=".7"':''}/>`})});
+ const px=X0+Math.min(t,26)*scale;h+=`<line x1="${px}" y1="12" x2="${px}" y2="190" stroke="var(--bad)" stroke-width="1.5"/>`;
+ for(let u=0;u<=26;u+=2)h+=`<text x="${X0+u*scale}" y="212" text-anchor="middle" font-size="11">${u}</text>`;
+ $('svg').innerHTML=h;const s=SC[sc];
+ $('total').innerHTML=t>=sim.total?`<span class="${sim.total<=10?'ok':'bad'}">${sim.total} יחידות</span>`:'…';$('code').textContent=s.code;$('note').innerHTML=s.note}
+function stop(){clearInterval(timer);timer=null;$('play').classList.remove('on')}
+function load(k){stop();sc=k;sim=simulate(SC[k]);t=sim.total;document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===k));draw()}
+$('play').onclick=()=>{if(timer){stop();return}t=0;$('play').classList.add('on');timer=setInterval(()=>{t+=0.25;if(t>=sim.total){t=sim.total;draw();stop();return}draw()},60)};
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>load(b.dataset.s));
+load('seq');
+</script></body></html>

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Race condition · Lock</title><link rel="stylesheet" href="viz.css">
+<style>.ev{direction:ltr;text-align:left;font:13px/1.6 ui-monospace,monospace}.ev div{padding:3px 6px;border-bottom:1px solid var(--line)}
+.d{color:var(--acc)}.y{color:var(--warn)}</style></head><body>
+<h1>Race condition: הכרטיס האחרון</h1>
+<p class="sub">דנה ויוסי קונים את הכרטיס האחרון באותו רגע. הקוד: בדיקה ← <code>await payment()</code> ← הורדת מלאי. ב־await המשימה עוצרת, והשנייה נכנסת.</p>
+<div class="btns">
+  <button data-s="nolock" class="on">בלי lock</button><button data-s="lock">עם asyncio.Lock</button><button data-s="db">כמה שרתים: UPDATE אטומי</button>
+  <span style="flex:1"></span><button id="play">▶ הרצה</button><button id="stepb">צעד</button>
+</div>
+<div class="grid">
+  <div class="row"><h2>כרטיסים שנשארו</h2><div class="big" id="left">1</div></div>
+  <div class="row"><h2>כרטיסים שנמכרו</h2><div class="big" id="sold">0</div></div>
+</div>
+<div class="row"><h2>מה קורה</h2><div class="ev" id="ev"></div></div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+const SC={
+ nolock:{intro:'שתי משימות על אותו event loop, בלי שום הגנה.',steps:[
+  ['d','Dana: tickets_left = 1 → ok, buying'],['d','Dana: await payment()   (paused)'],['y','Yossi: tickets_left = 1 → ok, buying   (Dana did not decrement yet)'],['y','Yossi: await payment()  (paused)'],
+  ['d','Dana: tickets_left -= 1',-1,1],['y','Yossi: tickets_left -= 1',-1,1]],end:'<span class="bad">נמכרו 2 כרטיסים, ונשארו ‎-1.</span> כל אחת חיכתה לתשובה שלה, אבל יוסי נכנס בין הבדיקה של דנה לבין העדכון שלה.'},
+ lock:{intro:'async with lock: רק משימה אחת בכל פעם בתוך הקטע. יוסי מחכה בכניסה.',steps:[
+  ['d','Dana: acquire lock ✓'],['d','Dana: tickets_left = 1 → ok, buying'],['d','Dana: await payment()   (paused, still holds the lock)'],['y','Yossi: acquire lock … waiting'],
+  ['d','Dana: tickets_left -= 1 → release lock',-1,1],['y','Yossi: acquire lock ✓'],['y','Yossi: tickets_left = 0 → sold out, release lock']],end:'<span class="ok">נמכר כרטיס אחד.</span> ה־lock משותף לשתי המשימות, ולכן יוסי נכנס רק אחרי שדנה סיימה. lock שנוצר בתוך הפונקציה היה חדש בכל קריאה, ולא מגן.'},
+ db:{intro:'שני שרתים שונים: asyncio.Lock מגן רק בתוך process אחד. לכן הבדיקה וההורדה קורות בפעולה אחת ב־DB.',steps:[
+  ['d','Server 1 (Dana): UPDATE events SET left = left - 1 WHERE id = 7 AND left > 0  → 1 row',-1,1],
+  ['y','Server 2 (Yossi): same UPDATE → 0 rows → sold out']],end:'<span class="ok">נמכר כרטיס אחד.</span> ה־DB מבצע את הבדיקה ואת העדכון אטומית, ולכן שרת אחר לא יכול להיכנס באמצע.'}};
+let sc='nolock',i=0,timer=null;
+function draw(){const s=SC[sc],done=s.steps.slice(0,i);let left=1,sold=0;done.forEach(st=>{if(st[2]){left+=st[2];sold+=st[3]}});
+ $('left').innerHTML=left<0?`<span class="bad">${left}</span>`:left;$('sold').innerHTML=sold>1?`<span class="bad">${sold}</span>`:sold;
+ $('ev').innerHTML=done.map(([w,t])=>`<div class="${w}">${t}</div>`).join('')||'<div class="stat">—</div>';
+ $('note').innerHTML=i===0?s.intro:i>=s.steps.length?s.end:'…'}
+function stepF(){if(i>=SC[sc].steps.length){stop();return}i++;draw();if(i>=SC[sc].steps.length)stop()}
+function stop(){clearInterval(timer);timer=null;$('play').classList.remove('on')}
+function load(k){stop();sc=k;i=0;document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===k));draw()}
+$('stepb').onclick=stepF;$('play').onclick=()=>{if(timer){stop();return}if(i>=SC[sc].steps.length)load(sc);$('play').classList.add('on');timer=setInterval(stepF,1100)};
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>load(b.dataset.s));
+load('nolock');
+</script></body></html>

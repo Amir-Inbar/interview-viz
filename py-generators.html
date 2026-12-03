@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Generators · yield צעד אחרי צעד</title><link rel="stylesheet" href="viz.css">
+<style>
+.code{direction:ltr;text-align:left;font:13px/1.7 ui-monospace,Menlo,Consolas,monospace;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 0}
+.code div{padding:0 12px;white-space:pre}.code .cur{background:var(--soft);border-left:3px solid var(--acc)}.code .done{color:var(--muted)}
+.out{direction:ltr;text-align:left;font:13px ui-monospace,monospace;min-height:120px}
+.mem{height:22px;border-radius:4px;background:var(--line);overflow:hidden;direction:ltr}.mem>i{display:block;height:100%;transition:width .15s}
+</style></head><body>
+<h1>Generators: הקוד רץ רק כשמבקשים ערך</h1>
+<p class="sub">כל לחיצה על next() מריצה את הקוד מהנקודה שבה עצר ועד ה־yield הבא. ובחלק השני: למה generator חוסך זיכרון.</p>
+<div class="btns">
+  <button data-s="step" class="on">next() צעד אחרי צעד</button><button data-s="mem">רשימה מול generator: זיכרון</button>
+  <span style="flex:1"></span><button id="next">next()</button><button id="reset">איפוס</button>
+</div>
+<div id="stepView" class="grid">
+  <div class="row"><h2>הקוד</h2><div class="code" id="code"></div></div>
+  <div class="row"><h2>פלט</h2><div class="out" id="out"></div></div>
+</div>
+<div id="memView" class="row" style="display:none">
+  <h2 class="ltr" style="text-align:left">sum([x for x in range(N)])</h2><div class="mem"><i id="m1" style="background:var(--bad)"></i></div><div class="stat" id="m1t"></div>
+  <h2 class="ltr" style="text-align:left;margin-top:14px">sum(x for x in range(N))</h2><div class="mem"><i id="m2" style="background:var(--ok)"></i></div><div class="stat" id="m2t"></div>
+</div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+const LINES=['def numbers():','    print("A")','    yield 1','    print("B")','    yield 2','    print("C")','','g = numbers()','next(g)','next(g)','next(g)'];
+const STEPS=[
+ {cur:7,out:[],n:'g = numbers() יוצר generator. שום שורה בתוך הפונקציה עוד לא רצה.'},
+ {cur:2,out:['A','→ 1'],n:'next ראשון: רץ מההתחלה, מדפיס A, ועוצר ב־yield 1. הערך 1 מוחזר.'},
+ {cur:4,out:['A','→ 1','B','→ 2'],n:'next שני: ממשיך בדיוק מאחרי yield 1, מדפיס B, ועוצר ב־yield 2.'},
+ {cur:5,out:['A','→ 1','B','→ 2','C','StopIteration'],n:'next שלישי: מדפיס C ומגיע לסוף הפונקציה. נזרק StopIteration, ו־for היה יוצא כאן מהלולאה בשקט.'}];
+let mode='step',i=0,timer=null,mt=0;
+function drawStep(){const s=STEPS[i];$('code').innerHTML=LINES.map((l,k)=>`<div class="${k===s.cur?'cur':''}">${l.replace(/</g,'&lt;')||'&nbsp;'}</div>`).join('');
+ $('out').innerHTML=s.out.map(o=>`<div class="${o.startsWith('→')?'acc':o==='StopIteration'?'bad':''}">${o}</div>`).join('')||'<span class="stat">ריק</span>';
+ $('note').innerHTML=s.n;$('next').disabled=i>=STEPS.length-1}
+function drawMem(){const N=10_000_000,done=Math.min(mt,100);const listMB=Math.round(done/100*N*8/1e6+ (done/100)*N*28/1e6);
+ $('m1').style.width=Math.min(100,done)+'%';$('m1t').textContent=done<100?`בונה רשימה… ${listMB} MB`:`רשימה מלאה בזיכרון: כ־${listMB} MB, ורק אז sum מתחיל`;
+ $('m2').style.width='1%';$('m2t').textContent=`ערך אחד בכל פעם: כמה בייטים, קבוע. עובר על ${Math.round(done/100*N).toLocaleString()} מספרים`;
+ $('note').innerHTML='שתי השורות מחזירות אותה תוצאה. ההבדל הוא רק בזיכרון: זה בדיוק ההבדל בין הפרסור הישן לחדש בסיפור ה־OOM.'}
+function stop(){clearInterval(timer);timer=null}
+function setMode(m){stop();mode=m;i=0;mt=0;document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===m));
+ $('stepView').style.display=m==='step'?'':'none';$('memView').style.display=m==='mem'?'':'none';$('next').textContent=m==='step'?'next()':'▶ הרצה';$('next').disabled=false;
+ m==='step'?drawStep():drawMem()}
+$('next').onclick=()=>{if(mode==='step'){if(i<STEPS.length-1)i++;drawStep()}else{if(timer)return;mt=0;timer=setInterval(()=>{mt+=4;drawMem();if(mt>=100)stop()},60)}};
+$('reset').onclick=()=>setMode(mode);
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>setMode(b.dataset.s));
+setMode('step');
+</script></body></html>
