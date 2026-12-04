@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cache stampede · lock, stale-while-revalidate, jitter</title><link rel="stylesheet" href="viz.css">
+<style>
+.ev{direction:ltr;text-align:left;font:12.5px/1.6 ui-monospace,monospace;max-height:220px;overflow:auto}
+.ev div{padding:2px 6px;border-bottom:1px solid var(--line)}.ev .cur{background:var(--soft)}
+.users{display:grid;grid-template-columns:repeat(20,1fr);gap:3px;direction:ltr}
+.u{height:16px;border-radius:3px;background:var(--line)}
+.u.wait{background:var(--warn)}.u.db{background:var(--bad)}.u.hit{background:var(--ok)}.u.stale{background:var(--acc)}
+.legend{font-size:12px;color:var(--muted);margin-top:6px;display:flex;gap:12px;flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-left:4px;vertical-align:middle}
+.dbbar{height:16px;border-radius:4px;background:var(--line);overflow:hidden;direction:ltr}
+.dbbar>i{display:block;height:100%;transition:width .3s,background .3s}
+</style></head><body>
+<h1>Cache stampede: מפתח חם שפג</h1>
+<p class="sub">דף הבית מקבל 1,000 בקשות בשנייה (כל ריבוע = 50 בקשות). המפתח <code>home</code> פג. מה קורה ל־DB, ומה רואים המשתמשים?</p>
+<div class="btns">
+  <button data-s="none" class="on">בלי הגנה</button><button data-s="lock">נעילה (mutex)</button>
+  <button data-s="swr">Stale-while-revalidate</button><button data-s="jitter">הרבה מפתחות: TTL מול jitter</button>
+  <span style="flex:1"></span><button id="play">▶ הרצה</button><button id="stepb">צעד</button>
+</div>
+<div class="row"><h2>הבקשות</h2><div class="users" id="users"></div>
+ <div class="legend"><span><i style="background:var(--ok)"></i>hit</span><span><i style="background:var(--acc)"></i>ערך ישן, מיד</span><span><i style="background:var(--warn)"></i>מחכה</span><span><i style="background:var(--bad)"></i>שאילתה ל־DB</span></div></div>
+<div class="grid">
+  <div class="row"><h2>שאילתות ל־DB</h2><div class="big" id="dbq">0</div></div>
+  <div class="row"><h2>עומס על ה־DB</h2><div class="dbbar"><i id="load"></i></div><div class="stat" id="loadt"></div></div>
+  <div class="row"><h2>זמן תגובה הכי גרוע</h2><div class="big" id="lat">—</div></div>
+</div>
+<div class="row"><h2>מה קורה</h2><div class="ev" id="ev"></div></div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+const N=20,fill=(a,b,c,d)=>[...Array(a).fill('hit'),...Array(b).fill('db'),...Array(c).fill('wait'),...Array(d).fill('stale')].slice(0,N);
+const ST=(log,users,dbq,load,lat)=>({log,users,dbq,load,lat});
+const SC={
+none:{intro:'בלי הגנה: כל בקשה שמקבלת miss הולכת בעצמה ל־DB.',steps:[
+ ST('t=0  home cached, TTL running',fill(20,0,0,0),0,5,'5ms'),
+ ST('t=60s TTL expired → key gone','x',0,5,'5ms'),
+ ST('1,000 requests → all MISS → 1,000 identical queries',fill(0,20,0,0),1000,100,'…'),
+ ST('DB CPU 100%, queries queue up, timeouts start',fill(0,20,0,0),1000,100,'8s'),
+ ST('Every request also does SET home (1,000 writes)',fill(0,20,0,0),1000,100,'timeout')],
+ end:'<span class="bad">ה־DB קורס,</span> ואיתו כל מה שעוד משתמש בו. 1,000 שאילתות זהות בשביל ערך אחד.'},
+lock:{intro:'נעילה: הבקשה הראשונה ב־miss לוקחת <code>SET lock:home NX EX 10</code> וטוענת. השאר מחכות ובודקות שוב.',steps:[
+ ST('t=60s TTL expired → key gone','x',0,5,'5ms'),
+ ST('Req #1: MISS → acquires lock → queries DB',fill(0,1,0,0).concat(Array(19).fill('wait')),1,15,'…'),
+ ST('Req #2..#1000: MISS → lock taken → sleep 50ms, retry',fill(0,1,19,0),1,15,'…'),
+ ST('Req #1: SET home, release lock',fill(1,0,19,0),1,10,'300ms'),
+ ST('All waiting requests retry → HIT',fill(20,0,0,0),1,5,'350ms')],
+ end:'<span class="ok">שאילתה אחת ל־DB.</span> המחיר: שאר הבקשות חיכו בערך 300ms. אם הבקשה שלקחה את הנעילה קורסת, כולן מחכות עד שהנעילה פגה, ולכן תמיד עם EX.'},
+swr:{intro:'Stale-while-revalidate: שומרים ערך עם "טרי עד" (60s) ו־TTL אמיתי ארוך (10 דקות). אחרי 60s מחזירים את הערך הישן מיד, ובקשה אחת מרעננת ברקע.',steps:[
+ ST('t=60s fresh_until passed, value still in Redis','x',0,5,'5ms'),
+ ST('Req #1: stale → return old value now + start background refresh (with lock)',fill(0,1,0,19),1,10,'5ms'),
+ ST('Req #2..#1000: stale → return old value now, refresh already running',fill(0,1,0,19),1,10,'5ms'),
+ ST('Background refresh: SET home, fresh_until = now+60s',fill(20,0,0,0),1,5,'5ms')],
+ end:'<span class="ok">שאילתה אחת, ואף משתמש לא חיכה.</span> המחיר: במשך כמה מאות מילישניות הוצג ערך ישן. לרוב ברירת המחדל הטובה ביותר. גם CDN תומך בזה: <code>Cache-Control: stale-while-revalidate</code>.'},
+jitter:{intro:'Cache avalanche: חיממנו 10,000 מוצרים באותו רגע, כולם עם TTL של 300s בדיוק.',steps:[
+ ST('t=0   warm 10,000 keys, TTL = 300s each',fill(20,0,0,0),0,5,'5ms'),
+ ST('t=300s ALL keys expire together',fill(0,20,0,0),10000,100,'6s'),
+ ST('With jitter: TTL = 300 + random(0..60)',fill(20,0,0,0),0,5,'5ms'),
+ ST('t=300..360s expiries spread out: ~170 per second',fill(19,1,0,0),170,25,'40ms')],
+ end:'<span class="ok">Jitter מפזר את התפוגות לאורך זמן.</span> הוא לא פותר stampede על מפתח אחד (בשביל זה נעילה או SWR), אלא תפוגה של הרבה מפתחות יחד. כמעט תמיד מוסיפים אותו.'}};
+let sc='none',i=0,timer=null;
+function draw(){const s=SC[sc],done=s.steps.slice(0,i),cur=done[done.length-1]||{users:fill(20,0,0,0),dbq:0,load:5,lat:'5ms'};
+ const us=cur.users==='x'?Array(N).fill(''):cur.users;
+ $('users').innerHTML=us.map(c=>`<div class="u ${c}"></div>`).join('');
+ const tot=done.reduce((a,b)=>Math.max(a,b.dbq),0);$('dbq').innerHTML=tot>=1000?`<span class="bad">${tot.toLocaleString()}</span>`:tot<=1?`<span class="ok">${tot}</span>`:tot;
+ $('load').style.width=cur.load+'%';$('load').style.background=cur.load>=80?'var(--bad)':cur.load>=25?'var(--warn)':'var(--ok)';$('loadt').textContent=cur.load+'% CPU';
+ $('lat').innerHTML=/timeout|s$/.test(cur.lat)&&!/ms$/.test(cur.lat)?`<span class="bad">${cur.lat}</span>`:cur.lat;
+ $('ev').innerHTML=done.map((st,k)=>`<div class="${k===done.length-1?'cur':''}">${st.log}</div>`).join('')||'<div class="stat">—</div>';
+ $('note').innerHTML=i>=s.steps.length?s.end:s.intro}
+function stepF(){if(i>=SC[sc].steps.length){stop();return}i++;draw();if(i>=SC[sc].steps.length)stop()}
+function stop(){clearInterval(timer);timer=null;$('play').classList.remove('on')}
+function load(k){stop();sc=k;i=0;document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===k));draw()}
+$('stepb').onclick=stepF;$('play').onclick=()=>{if(timer){stop();return}if(i>=SC[sc].steps.length)load(sc);$('play').classList.add('on');timer=setInterval(stepF,1300)};
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>load(b.dataset.s));
+load('none');
+</script></body></html>

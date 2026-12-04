@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Durable job queue in Postgres · claim, lease, heartbeat, fencing</title><link rel="stylesheet" href="viz.css">
+<style>
+table{width:100%;border-collapse:collapse;direction:ltr;font:12.5px ui-monospace,Menlo,Consolas,monospace}
+th,td{border:1px solid var(--line);padding:5px 6px;text-align:center}
+th{background:var(--bg);color:var(--muted);font-weight:600}
+td.ch{background:var(--soft);font-weight:700}
+.ev{direction:ltr;text-align:left;font:12.5px/1.6 ui-monospace,monospace;max-height:230px;overflow:auto}
+.ev div{padding:2px 6px;border-bottom:1px solid var(--line)}.ev .cur{background:var(--soft)}
+.ev .a{color:var(--acc)}.ev .b{color:#8250df}.ev .x{color:var(--bad)}.ev .s{color:var(--ok)}
+.workers{display:grid;grid-template-columns:1fr 1fr;gap:10px;direction:ltr}
+.w{border:2px solid var(--line);border-radius:8px;padding:8px;text-align:center;font:600 13px ui-monospace,monospace;background:var(--bg)}
+.w.on{border-color:var(--acc)}.w.dead{border-color:var(--bad);color:var(--bad)}.w.pause{border-color:var(--warn);color:var(--warn)}
+</style></head><body>
+<h1>תור עמיד ב־Postgres: claim, ‏lease, ‏heartbeat ו־fencing</h1>
+<p class="sub">‏Job אחד לשליחת חשבונית, ושני workers בשני pods. השורה בטבלה היא כל האמת: מי מחזיק את ה־job, עד מתי, וכמה ניסיונות היו. התאים שהשתנו מודגשים.</p>
+<div class="btns">
+  <button data-s="ok" class="on">תקין: claim ← heartbeat ← הצלחה</button><button data-s="crash">Worker מת באמצע</button>
+  <button data-s="gc">Worker נעצר (GC) וחוזר</button><button data-s="poison">Job שמפיל כל worker</button>
+  <span style="flex:1"></span><button id="play">▶ הרצה</button><button id="stepb">צעד</button>
+</div>
+<div class="row"><h2>השורה ב־jobs</h2>
+<table><thead><tr><th>time</th><th>id</th><th>status</th><th>locked_by</th><th>locked_until</th><th>attempts</th></tr></thead><tbody id="row"></tbody></table></div>
+<div class="row"><div class="workers"><div class="w" id="wA">Worker A</div><div class="w" id="wB">Worker B</div></div></div>
+<div class="grid">
+  <div class="row"><h2>חשבוניות שהלקוח קיבל</h2><div class="big" id="sent">0</div></div>
+  <div class="row"><h2>שליחות לספק</h2><div class="big" id="calls">0</div></div>
+</div>
+<div class="row"><h2>מה קורה</h2><div class="ev" id="ev"></div></div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+const R=(t,status,by,until,att)=>({t,status,by,until,att});
+const st=(c,log,row,A,B,o={})=>({c,log,row,A,B,...o});
+const q=R('10:00:00','queued','—','—',0);
+const SC={
+ok:{intro:'הזרימה התקינה: claim בטרנזקציה קצרה, עבודה מחוץ לטרנזקציה, heartbeat שמאריך את ה־lease, וסימון הצלחה.',steps:[
+ st('a','A: UPDATE … SET running, locked_until = now()+60s, attempts+1 … FOR UPDATE SKIP LOCKED → got job 7',R('10:00:00','running','A','10:01:00',1),'on','',{}),
+ st('b','B: same claim query → row locked by A → SKIP LOCKED → takes another job',R('10:00:00','running','A','10:01:00',1),'on','on'),
+ st('a','A: send_invoice(job 7, Idempotency-Key: job-7)   (outside any transaction)',R('10:00:05','running','A','10:01:00',1),'on','',{call:1}),
+ st('a','A heartbeat: UPDATE locked_until = now()+60s WHERE id=7 AND locked_by=A → 1 row',R('10:00:20','running','A','10:01:20',1),'on',''),
+ st('s','A: UPDATE status=succeeded WHERE id=7 AND locked_by=A → 1 row. heartbeat cancelled',R('10:00:31','succeeded','—','—',1),'on','',{sent:1})],
+ end:'<span class="ok">חשבונית אחת, שליחה אחת.</span> שלוש טרנזקציות קצרות, אף חיבור ל־DB לא נשאר פתוח בזמן הקריאה לספק, ו־SKIP LOCKED מונע משני workers לקחת את אותו job.'},
+crash:{intro:'Worker A נהרג באמצע (OOM, ‏kill, ‏node נפל). אף אחד לא כותב "נכשל". איך ה־job חוזר?',steps:[
+ st('a','A: claim job 7 → running, locked_until 10:01:00, attempts = 1',R('10:00:00','running','A','10:01:00',1),'on',''),
+ st('a','A: send_invoice(job 7, key job-7) … ',R('10:00:05','running','A','10:01:00',1),'on','',{call:1}),
+ st('x','💥 A is OOM-killed. No except, no "failed". Heartbeat dies with it',R('10:00:06','running','A','10:01:00',1),'dead',''),
+ st('b','B: claim query → status=running AND locked_until < now() is false → nothing yet',R('10:00:30','running','A','10:01:00',1),'dead','on'),
+ st('b','10:01:01 lease expired. B: claim → takes job 7, attempts = 2 (counted at claim!)',R('10:01:01','running','B','10:02:01',2),'dead','on'),
+ st('b','B: send_invoice(job 7, key job-7) → provider: duplicate key, returns original result',R('10:01:03','running','B','10:02:01',2),'dead','on',{call:1,dedup:1}),
+ st('s','B: UPDATE status=succeeded WHERE id=7 AND locked_by=B → 1 row',R('10:01:04','succeeded','—','—',2),'dead','on',{sent:1})],
+ end:'<span class="ok">אף job לא אבד, והלקוח קיבל חשבונית אחת.</span> ה־lease שפג החזיר את ה־job, הקריסה נספרה כניסיון כי attempts עולה ב־claim, וה־Idempotency-Key הקבוע (job-7) גרם לספק לזרוק את השליחה הכפולה.'},
+gc:{intro:'הקשה ביותר: A לא מת, אלא נעצר ל־70 שניות (GC, ניתוק רשת). בינתיים B לוקח את ה־job. מה קורה כש־A מתעורר?',steps:[
+ st('a','A: claim job 7 → running, locked_until 10:01:00, attempts = 1',R('10:00:00','running','A','10:01:00',1),'on',''),
+ st('x','⏸ A freezes (stop-the-world GC / network partition). No heartbeats',R('10:00:05','running','A','10:01:00',1),'pause',''),
+ st('b','10:01:01 lease expired. B: claim → running, locked_by = B, attempts = 2',R('10:01:01','running','B','10:02:01',2),'pause','on'),
+ st('b','B: send_invoice(job 7, key job-7) → sent',R('10:01:02','running','B','10:02:01',2),'pause','on',{call:1,sentOnce:1}),
+ st('a','A wakes up: send_invoice(job 7, key job-7) → provider: duplicate, ignored',R('10:01:10','running','B','10:02:01',2),'on','on',{call:1,dedup:1}),
+ st('x','A: UPDATE status=succeeded WHERE id=7 AND locked_by=A → 0 rows → A is no longer the owner, stops',R('10:01:10','running','B','10:02:01',2),'on','on'),
+ st('s','B: UPDATE status=succeeded WHERE id=7 AND locked_by=B → 1 row',R('10:01:11','succeeded','—','—',2),'on','on')],
+ end:'<span class="ok">שתי שכבות הגנה.</span> ה־fencing (‏<code>AND locked_by = me</code>) מונע מ־A לדרוס את הסטטוס, וה־Idempotency-Key מונע חשבונית כפולה אצל הלקוח. lease לבדו לא מספיק: תמיד צריך גם idempotency.'},
+poison:{intro:'Job עם קובץ שמפיל כל worker שנוגע בו. max_attempts = 3. בלי ספירה ב־claim, הוא היה מפיל pods לנצח.',steps:[
+ st('a','A: claim → attempts = 1 → 💥 OOM',R('10:00:00','running','A','10:01:00',1),'dead',''),
+ st('b','lease expired. B: claim → attempts = 2 → 💥 OOM',R('10:01:01','running','B','10:02:01',2),'dead','dead'),
+ st('a','A restarted. lease expired. A: claim → attempts = 3 → 💥 OOM',R('10:02:02','running','A','10:03:02',3),'dead','dead'),
+ st('b','B restarted: claim → attempts = 4 > max_attempts (3) → UPDATE status=dead (DLQ), alert',R('10:03:03','dead','—','—',4),'dead','on'),
+ st('s','Other jobs keep flowing. Support sees status=dead + last_error in GET /jobs/7',R('10:03:04','dead','—','—',4),'on','on')],
+ end:'<span class="ok">Poison job יצא הצידה אחרי 3 ניסיונות.</span> זה בדיוק השיעור מסיפור ה־OOM: אם סופרים ניסיונות רק ב־<code>except</code>, קריסה לא נספרת, והתקרה לא מגינה. סופרים ב־claim, לפני העבודה.'}};
+let sc='ok',i=0,timer=null;
+function draw(){const s=SC[sc],done=s.steps.slice(0,i),cur=done[done.length-1],prev=done[done.length-2];
+ const row=cur?cur.row:q,pr=prev?prev.row:q;
+ $('row').innerHTML='<tr>'+['t','id','status','by','until','att'].map(k=>{const v=k==='id'?7:row[k];const ch=cur&&k!=='id'&&k!=='t'&&row[k]!==pr[k];
+  const col=k==='status'?(v==='succeeded'?'ok':v==='dead'?'bad':v==='running'?'acc':''):'';return `<td class="${ch?'ch':''} ${col}">${v}</td>`}).join('')+'</tr>';
+ const ws={on:'on',dead:'dead',pause:'pause','':''},lbl={on:'',dead:' 💥',pause:' ⏸','':''};
+ $('wA').className='w '+ws[cur?cur.A:''];$('wA').textContent='Worker A'+lbl[cur?cur.A:''];
+ $('wB').className='w '+ws[cur?cur.B:''];$('wB').textContent='Worker B'+lbl[cur?cur.B:''];
+ let calls=0,sent=0;done.forEach(d=>{calls+=d.call||0;sent+=(d.sent||d.sentOnce)?1:0});sent=Math.min(sent,1);
+ $('sent').innerHTML=`<span class="${sent===1?'ok':''}">${sent}</span>`;$('calls').textContent=calls;
+ $('ev').innerHTML=done.map((d,k)=>`<div class="${d.c} ${k===done.length-1?'cur':''}">${d.log}</div>`).join('')||'<div class="stat">—</div>';
+ $('note').innerHTML=i>=s.steps.length?s.end:s.intro}
+function stepF(){if(i>=SC[sc].steps.length){stop();return}i++;draw();if(i>=SC[sc].steps.length)stop()}
+function stop(){clearInterval(timer);timer=null;$('play').classList.remove('on')}
+function load(k){stop();sc=k;i=0;document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===k));draw()}
+$('stepb').onclick=stepF;$('play').onclick=()=>{if(timer){stop();return}if(i>=SC[sc].steps.length)load(sc);$('play').classList.add('on');timer=setInterval(stepF,1500)};
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>load(b.dataset.s));
+load('ok');
+</script></body></html>

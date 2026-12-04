@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Consistent hashing · hash % N מול טבעת ו־virtual nodes</title><link rel="stylesheet" href="viz.css">
+<style>
+.keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(70px,1fr));gap:5px;direction:ltr}
+.k{font:600 11.5px ui-monospace,Menlo,Consolas,monospace;padding:4px 2px;border-radius:5px;text-align:center;color:#fff;border:3px solid transparent}
+.k.mv{border-color:var(--bad);box-shadow:0 0 0 1px var(--bg) inset}
+.dist{display:flex;gap:8px;flex-wrap:wrap;direction:ltr}
+.dist span{font:600 12.5px ui-monospace,monospace;padding:3px 8px;border-radius:5px;color:#fff}
+</style></head><body>
+<h1>Consistent hashing: מה זז כשמוסיפים שרת cache</h1>
+<p class="sub">‏36 מפתחות מחולקים בין 3 שרתי Redis. לחצו "הוספת שרת" וראו כמה מפתחות עוברים לשרת אחר. כל מפתח שזז הוא miss.</p>
+<div class="btns">
+  <button data-s="mod" class="on">hash % N</button><button data-s="ring">טבעת (consistent hashing)</button><button data-s="vnodes">טבעת + virtual nodes</button>
+  <span style="flex:1"></span><button id="stepb">➕ הוספת שרת 4</button>
+</div>
+<div class="row" id="ringrow"><h2>הטבעת</h2><svg id="ring" viewBox="0 0 360 360" style="max-width:360px;margin:auto"></svg></div>
+<div class="row"><h2>המפתחות (מסגרת אדומה = זז לשרת אחר)</h2><div class="keys" id="keys"></div></div>
+<div class="grid">
+  <div class="row"><h2>מפתחות שזזו</h2><div class="big" id="moved">0</div></div>
+  <div class="row"><h2>מפתחות לכל שרת</h2><div class="dist" id="dist"></div></div>
+</div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+const COL=['#0969da','#8250df','#1a7f37','#bf3989'];
+function fnv(s){let h=0x811c9dc5;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)>>>0}h^=h>>>13;h=Math.imul(h,0x5bd1e995)>>>0;h^=h>>>15;return h>>>0}
+const KEYS=Array.from({length:36},(_,i)=>'user:'+(i+1));
+const MAX=2**32;
+function ringNodes(n,v){const pts=[];for(let s=0;s<n;s++)for(let r=0;r<v;r++)pts.push({s,p:fnv(`S${s+1}#${r}`)});return pts.sort((a,b)=>a.p-b.p)}
+function owner(key,mode,n){const h=fnv(key);if(mode==='mod')return h%n;
+ const pts=ringNodes(n,mode==='vnodes'?16:1);for(const x of pts)if(x.p>=h)return x.s;return pts[0].s}
+let mode='mod',added=false;
+const NOTES={
+ mod:['כל מפתח הולך לשרת <code>hash(key) % 3</code>. פשוט ושווה.','<span class="bad">רוב המפתחות זזו.</span> מפתח נשאר במקום רק אם <code>hash % 3 == hash % 4</code>, כלומר בערך רבע מהמפתחות. כל השאר הם miss בבת אחת, וזה stampede על ה־DB.'],
+ ring:['שרתים ומפתחות ממוקמים על טבעת לפי ה־hash שלהם. כל מפתח הולך לשרת הראשון אחריו, עם כיוון השעון.','<span class="ok">זזו רק המפתחות שבמקטע של השרת החדש</span>, בערך <code>1/N</code>, וכולם הגיעו משכן אחד. החיסרון: עם נקודה אחת לכל שרת החלוקה לא שווה, ושרת אחד יכול לקבל הרבה יותר.'],
+ vnodes:['כל שרת מופיע על הטבעת 16 פעמים (virtual nodes). המקטעים קטנים ומפוזרים, ולכן החלוקה שווה יותר.','<span class="ok">עדיין זז רק כ־<code>1/N</code> מהמפתחות</span>, אבל עכשיו השרת החדש לוקח קצת מכל השרתים, ולא הרבה משכן אחד. ככה עובדים Cassandra, DynamoDB ולקוחות Redis רבים.']};
+function draw(){const n=added?4:3;
+ const own=KEYS.map(k=>owner(k,mode,n)),before=KEYS.map(k=>owner(k,mode,3));
+ const mv=own.filter((o,i)=>o!==before[i]).length;
+ $('keys').innerHTML=KEYS.map((k,i)=>`<div class="k ${added&&own[i]!==before[i]?'mv':''}" style="background:${COL[own[i]]}">${k}</div>`).join('');
+ $('moved').innerHTML=added?`<span class="${mv>18?'bad':'ok'}">${mv} / 36</span><div class="stat">${Math.round(mv/36*100)}% מהמפתחות</div>`:'—';
+ const cnt=Array(n).fill(0);own.forEach(o=>cnt[o]++);
+ $('dist').innerHTML=cnt.map((c,s)=>`<span style="background:${COL[s]}">S${s+1}: ${c}</span>`).join('');
+ $('ringrow').style.display=mode==='mod'?'none':'';
+ if(mode!=='mod'){const R=140,C=180,ang=p=>p/MAX*2*Math.PI-Math.PI/2;let g=`<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="var(--line)" stroke-width="2"/>`;
+  KEYS.forEach((k,i)=>{const a=ang(fnv(k));g+=`<circle cx="${C+(R-18)*Math.cos(a)}" cy="${C+(R-18)*Math.sin(a)}" r="5" fill="${COL[own[i]]}" ${added&&own[i]!==before[i]?'stroke="var(--bad)" stroke-width="3"':''}/>`});
+  ringNodes(n,mode==='vnodes'?16:1).forEach(x=>{const a=ang(x.p);g+=`<rect x="${C+R*Math.cos(a)-6}" y="${C+R*Math.sin(a)-6}" width="12" height="12" rx="2" fill="${COL[x.s]}"/>`});
+  for(let s=0;s<n;s++)g+=`<rect x="${120+s*34-6}" y="174" width="10" height="10" fill="${COL[s]}"/><text x="${120+s*34+7}" y="183" font-size="11">S${s+1}</text>`;
+  $('ring').innerHTML=g}
+ $('note').innerHTML=NOTES[mode][added?1:0];$('stepb').textContent=added?'↺ חזרה ל־3 שרתים':'➕ הוספת שרת 4';$('stepb').classList.toggle('on',added)}
+$('stepb').onclick=()=>{added=!added;draw()};
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{mode=b.dataset.s;added=false;document.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x===b));draw()});
+draw();
+</script></body></html>

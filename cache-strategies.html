@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Caching strategies · Cache-aside, Read/Write-through, Write-behind, Write-around</title><link rel="stylesheet" href="viz.css">
+<style>
+.flow{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;direction:ltr}
+.box{border:2px solid var(--line);border-radius:8px;padding:8px;min-height:96px;background:var(--bg);transition:border-color .2s}
+.box.hl{border-color:var(--acc)}
+.box h3{margin:0 0 6px;font-size:12.5px;color:var(--muted);font-weight:600;text-align:center}
+.kv{font:600 12.5px ui-monospace,Menlo,Consolas,monospace;padding:4px 8px;border-radius:5px;border:1px solid var(--line);background:var(--card);margin:4px 0;text-align:center}
+.kv.stale{border-color:var(--warn);color:var(--warn)}.kv.new{border-color:var(--ok);color:var(--ok)}.kv.miss{border-color:var(--bad);color:var(--bad)}
+.ev{direction:ltr;text-align:left;font:12.5px/1.6 ui-monospace,monospace;max-height:220px;overflow:auto}
+.ev div{padding:2px 6px;border-bottom:1px solid var(--line)}
+.ev .cur{background:var(--soft)}
+</style></head><body>
+<h1>אסטרטגיות Caching: מי קורא, מי כותב, ומתי</h1>
+<p class="sub">אותה אפליקציה, אותו מפתח <code>product:42</code>. בחרו אסטרטגיה וראו את מסלול הקריאה והכתיבה בין App, ‏Cache ו־DB.</p>
+<div class="btns">
+  <button data-s="aside" class="on">Cache-Aside</button><button data-s="rt">Read-Through</button>
+  <button data-s="wt">Write-Through</button><button data-s="wb">Write-Behind</button><button data-s="wa">Write-Around</button>
+  <span style="flex:1"></span><button id="play">▶ הרצה</button><button id="stepb">צעד</button>
+</div>
+<div class="row"><div class="flow">
+  <div class="box" id="bApp"><h3>App</h3><div id="app"></div></div>
+  <div class="box" id="bCache"><h3>Cache (Redis)</h3><div id="cache"></div></div>
+  <div class="box" id="bDb"><h3>DB (Postgres)</h3><div id="db"></div></div>
+</div></div>
+<div class="grid">
+  <div class="row"><h2>פניות ל־DB</h2><div class="big" id="dbq">0</div></div>
+  <div class="row"><h2>הקריאה האחרונה</h2><div class="big" id="last">—</div></div>
+</div>
+<div class="row"><h2>מה קורה</h2><div class="ev" id="ev"></div></div>
+<div class="note" id="note"></div>
+<script>
+const $=id=>document.getElementById(id);
+function S(log,hl,app,cache,db,o={}){return{log,hl,app,cache,db,...o}}
+const SC={
+aside:{intro:'Cache-Aside: האפליקציה מנהלת הכול. ב־miss היא קוראת מה־DB ושומרת ב־cache. בכתיבה: DB ואז מחיקת המפתח.',steps:[
+ S('GET product:42 → cache MISS','cache','read 42',null,'₪100',{last:'miss'}),
+ S('App reads DB → ₪100','db','read 42',null,'₪100',{dbq:1}),
+ S('App SET cache product:42 = ₪100 (TTL 300s)','cache','store',['₪100'],'₪100'),
+ S('GET product:42 → cache HIT ₪100','cache','read 42',['₪100'],'₪100',{last:'hit'}),
+ S('UPDATE price → DB = ₪80','db','write 80',['₪100','stale'],'₪80',{dbq:1}),
+ S('App DEL product:42 (invalidate, not update)','cache','invalidate',null,'₪80'),
+ S('GET → MISS → DB → SET ₪80','db','read 42',['₪80','new'],'₪80',{dbq:1,last:'miss'})],
+ end:'<span class="ok">הנפוץ ביותר.</span> רק מה שמבקשים נכנס ל־cache, ואם Redis נופל ממשיכים מול ה־DB. המחיר: miss ראשון איטי, וחלון קצר של stale בין הכתיבה למחיקה.'},
+rt:{intro:'Read-Through: האפליקציה מדברת רק עם ה־cache. ה־cache עצמו (ספרייה או שירות) טוען מה־DB ב־miss.',steps:[
+ S('App: cache.get(product:42)','cache','get 42',null,'₪100'),
+ S('Cache MISS → cache loader reads DB','db','waiting…',null,'₪100',{dbq:1,last:'miss'}),
+ S('Cache stores ₪100 and returns it','cache','₪100',['₪100'],'₪100'),
+ S('App: cache.get(product:42) → HIT','cache','₪100',['₪100'],'₪100',{last:'hit'})],
+ end:'<span class="ok">קוד האפליקציה פשוט:</span> אין לוגיקת miss בכל מקום. המחיר: תלות בספק שתומך ב־loader (DAX, Caffeine). התוצאה זהה ל־cache-aside.'},
+wt:{intro:'Write-Through: כל כתיבה עוברת ל־cache ול־DB ביחד, בסינכרון. ההצלחה מוחזרת רק אחרי ששניהם עודכנו.',steps:[
+ S('App: write price = ₪80','app','write 80',['₪100'],'₪100'),
+ S('Cache SET ₪80','cache','waiting…',['₪80','new'],'₪100'),
+ S('DB UPDATE ₪80 (same request)','db','waiting…',['₪80','new'],'₪80',{dbq:1}),
+ S('Both done → 200 OK to the user','app','ok',['₪80','new'],'₪80'),
+ S('GET product:42 → HIT ₪80 immediately','cache','read 42',['₪80','new'],'₪80',{last:'hit'})],
+ end:'<span class="ok">ה־cache תמיד עדכני,</span> וקריאה מיד אחרי כתיבה היא hit. המחיר: כתיבה איטית יותר (שתי כתיבות), ונתונים שאף פעם לא נקראים תופסים מקום.'},
+wb:{intro:'Write-Behind: כותבים רק ל־cache ומחזירים OK מיד. ה־DB מתעדכן אחר כך, באסינכרון וב־batch.',steps:[
+ S('views +1 → cache = 1001 → OK (fast)','cache','incr',['1001','new'],'1000'),
+ S('views +1 → cache = 1002 → OK','cache','incr',['1002','new'],'1000'),
+ S('views +1 → cache = 1003 → OK','cache','incr',['1003','new'],'1000'),
+ S('DB still says 1000 (consistency gap)','db','',['1003','new'],'1000',{warn:true}),
+ S('Flush every 5s: one UPDATE = 1003','db','',['1003'],'1003',{dbq:1}),
+ S('views +1 → cache = 1004','cache','incr',['1004','new'],'1003'),
+ S('💥 Redis crashes before the next flush','cache','',null,'1003',{crash:true})],
+ end:'<span class="bad">איבדנו את הכתיבה האחרונה.</span> שלוש כתיבות הפכו לכתיבה אחת ל־DB, וזה מהיר מאוד. המחיר: durability ו־consistency. מתאים למונים ולאנליטיקה, לא לכסף.'},
+wa:{intro:'Write-Around: כתיבה הולכת ישר ל־DB ועוקפת את ה־cache. הנתון נכנס ל־cache רק כשמישהו קורא אותו.',steps:[
+ S('Upload log-1 → DB only','db','write',null,'log-1',{dbq:1}),
+ S('Upload log-2 → DB only','db','write',null,'log-1, log-2',{dbq:1}),
+ S('Upload log-3 → DB only (cache stays clean)','db','write',null,'log-1..3',{dbq:1}),
+ S('Someone reads log-2 → MISS → DB → SET','db','read',['log-2'],'log-1..3',{dbq:1,last:'miss'}),
+ S('Read log-2 again → HIT','cache','read',['log-2'],'log-1..3',{last:'hit'})],
+ end:'<span class="ok">ה־cache לא מתמלא בזבל:</span> נכנס רק מה שנקרא. המחיר: הקריאה הראשונה אחרי כתיבה תמיד miss. מתאים ללוגים, אירועים וקבצים שעולים פעם אחת.'}};
+let sc='aside',i=0,timer=null;
+function chip(v,cls=''){return `<div class="kv ${cls}">${v}</div>`}
+function draw(){const s=SC[sc],done=s.steps.slice(0,i),cur=done[done.length-1];
+ let dbq=0,last='—';done.forEach(st=>{dbq+=st.dbq||0;if(st.last)last=st.last});
+ $('dbq').textContent=dbq;$('last').innerHTML=last==='hit'?'<span class="ok">HIT</span>':last==='miss'?'<span class="bad">MISS</span>':'—';
+ ['bApp','bCache','bDb'].forEach(b=>$(b).classList.remove('hl'));
+ if(cur){$({app:'bApp',cache:'bCache',db:'bDb'}[cur.hl]).classList.add('hl');
+  $('app').innerHTML=cur.app?chip(cur.app):'';
+  $('cache').innerHTML=cur.crash?chip('💥 down','miss'):cur.cache?chip('product:42 = '+cur.cache[0],cur.cache[1]||''):chip('(empty)','miss');
+  $('db').innerHTML=chip(cur.db,cur.warn?'stale':'')}
+ else{$('app').innerHTML='';$('cache').innerHTML=chip('(empty)','miss');$('db').innerHTML=chip(s.steps[0].db)}
+ $('ev').innerHTML=done.map((st,k)=>`<div class="${k===done.length-1?'cur':''}">${st.log}</div>`).join('')||'<div class="stat">—</div>';
+ $('note').innerHTML=i===0?s.intro:i>=s.steps.length?s.end:s.intro}
+function stepF(){if(i>=SC[sc].steps.length){stop();return}i++;draw();if(i>=SC[sc].steps.length)stop()}
+function stop(){clearInterval(timer);timer=null;$('play').classList.remove('on')}
+function load(k){stop();sc=k;i=0;document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',b.dataset.s===k));draw()}
+$('stepb').onclick=stepF;$('play').onclick=()=>{if(timer){stop();return}if(i>=SC[sc].steps.length)load(sc);$('play').classList.add('on');timer=setInterval(stepF,1200)};
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>load(b.dataset.s));
+load('aside');
+</script></body></html>
